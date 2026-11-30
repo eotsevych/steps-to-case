@@ -1,5 +1,5 @@
 // Shared display helpers for rendering recorded steps in the panel UI.
-import type { Action, AssertionType } from '../types';
+import type { Action, AssertionType, CollectionMatch, CollectionQuantifier, ExpectedResult, PageCheckMatch, PageCheckProperty } from '../types';
 import { NAME_TOKEN, expandNameTemplate, getElementName } from '../lib/stepName';
 import { displayFillValue } from '../lib/exporter';
 
@@ -12,7 +12,53 @@ export const assertionLabels: Record<AssertionType, string> = {
   disabled: 'Disabled',
   checked: 'Checked',
   unchecked: 'Unchecked',
+  value_equals: 'Value equals',
+  value_contains: 'Value contains',
+  custom: 'In words',
+  collection: 'List',
+  page: 'Page',
 };
+
+export const pagePropertyLabels: Record<PageCheckProperty, string> = { url: 'URL', title: 'Title' };
+export const pageMatchLabels: Record<PageCheckMatch, string> = {
+  equals: 'equals',
+  contains: 'contains',
+  not_contains: 'does not contain',
+};
+
+export const collectionQuantifierLabels: Record<CollectionQuantifier, string> = {
+  some: 'At least one item',
+  every: 'Every item',
+};
+
+export const collectionMatchLabels: Record<CollectionMatch, string> = {
+  equals: 'equals',
+  contains: 'contains',
+  not_equals: 'does not equal',
+  not_contains: 'does not contain',
+};
+
+/** Start of an assertion sentence for a step row: "Text equals", "Every item does not contain". */
+export function assertionLabel(assertion: NonNullable<ExpectedResult['assertion']>): string {
+  if (assertion.type === 'page' && assertion.page) {
+    return `${pagePropertyLabels[assertion.page.property]} ${pageMatchLabels[assertion.page.match]}`;
+  }
+  const c = assertion.collection;
+  if (assertion.type === 'collection' && c && (!c.quantifier || !c.match)) return 'List: in words';
+  if (assertion.type === 'collection' && c?.quantifier && c.match) {
+    return `${collectionQuantifierLabels[c.quantifier]} ${collectionMatchLabels[c.match]}`;
+  }
+  return assertionLabels[assertion.type] || assertion.type;
+}
+
+/** The rest of the sentence after assertionLabel: “123” for most checks; for a list, “data-user-id” with “123” or “Sale” text. */
+export function assertionValueText(assertion: NonNullable<ExpectedResult['assertion']>, limit: number): string {
+  if (!assertion.expectedValue) return '';
+  const value = `“${assertion.expectedValue.slice(0, limit)}”`;
+  const c = assertion.collection;
+  if (assertion.type !== 'collection' || !c?.quantifier || !c.match) return value;
+  return c.attribute ? `“${c.attribute}” with ${value}` : `${value} text`;
+}
 
 export function getStepTypeBadge(type: string): { label: string; variant: 'blue' | 'green' | 'amber' | 'purple' } {
   switch (type) {
@@ -25,7 +71,7 @@ export function getStepTypeBadge(type: string): { label: string; variant: 'blue'
 
 function getAssertionSummary(action: Action): string {
   const description = action.expectedResults?.[0]?.description?.trim();
-  if (description) return `Assert: ${description}`;
+  if (description) return description;
   return `Assert element is ${action.expectedResults?.[0]?.assertion?.type?.replace('_', ' ') || 'visible'}`;
 }
 

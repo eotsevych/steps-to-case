@@ -103,7 +103,7 @@ Get the verb of a `RECORDED` step from `actionName` (`Click on`, `Fill ... with`
 |---|---|
 | `RECORDED` | One action method. Value from `actionValue`, passed as a parameter. |
 | `CAPTURE` | `async captureX(): Promise<string>` that returns `test.step('Capture X', async () => (await this.x.innerText()).trim())`. The test keeps it in a `const` named from `saveAs` (camelCase). Never hard-code its `actionValue`. |
-| `ASSERTION_WITH_ELEMENT` | An `assert<What>` method on the page object (`assertBookingIsCreatedAsRequested(expected: string)` in `ConfirmedPage`), body in `test.step`, using the `expect` in section 5. The test only calls it; no `expect` in tests. |
+| `ASSERTION_WITH_ELEMENT`, `ASSERTION_WITH_COLLECTION`, `ASSERTION_ON_PAGE` | An `assert<What>` method on the page object (`assertBookingIsCreatedAsRequested(expected: string)` in `ConfirmedPage`), body in `test.step`, using the `expect` in section 5. The test only calls it; no `expect` in tests. |
 | `ASSERTION_WITHOUT_ELEMENT`, `MANUAL` | A method with an empty body and a `// TODO: <actionName>` comment. The test calls it and continues. Never invent UI actions for them. |
 | `MANUAL_WITHOUT_ELEMENT` (comment) | A one-line code comment above the sub-steps it labels. |
 | `COMBINED` | One method that does all its sub-actions, named from `actionName`. |
@@ -114,7 +114,7 @@ Get the verb of a `RECORDED` step from `actionName` (`Click on`, `Fill ... with`
 
 ## 3. Locators
 
-Build each locator from the element fields. There are no selectors in the JSON. Pick the first option that is unique on the page (team policy from the README: role/label first, test id when present, CSS last):
+Build each locator from the element fields. There are no element selectors in the JSON (only the list selector of `ASSERTION_WITH_COLLECTION`, see 5). Pick the first option that is unique on the page (team policy from the README: role/label first, test id when present, CSS last):
 
 1. `getByRole(role, { name: elementAccessibleName })`: role from `role` or the tag (`button`, `a[href]` -> `link`, `input[type=checkbox]` -> `checkbox`, `select` -> `combobox`, headings, ...).
 2. `getByLabel(elementLabel)` for form fields.
@@ -168,9 +168,75 @@ Inside the page object's `assert*` method (`expect` from `@playwright/test`):
 | `checked` / `unchecked` | `await expect(this.x).toBeChecked();` / `await expect(this.x).not.toBeChecked();` |
 | `text_equals` | `await expect(this.x).toHaveText(expected);` with `actionValue` |
 | `text_contains` | `await expect(this.x).toContainText(expected);` with `actionValue` |
+| `value_equals` | `await expect(this.x).toHaveValue(expected);` with `actionValue` (the field's current value, not its text) |
+| `value_contains` | `await expect(this.x).toHaveValue(textHas(expected));` |
+| `custom` | What `customRule` says, on `this.x` (see "Custom rules" below) |
+| `collection` | A list check (see "Lists" below) |
 
 - `expected` is a parameter; the test passes `actionValue` (or a data factory field when the value came from one).
 - `valueFrom` present: the expected text is the variable of the step whose `saveAs` has that name, not the literal `actionValue`.
+- Pass `expectedResultsDescription` as the message: `await expect(this.x, 'Welcome message shown').toBeVisible();`.
+
+### The page (`ASSERTION_ON_PAGE`)
+
+On the page object of the step's page, with `this.page` (`v` = `actionValue` or the `valueFrom` variable). A URL value has no origin, so compare the path + query + hash, never a full URL:
+
+| `pageCheck` | Code |
+|---|---|
+| `url` + `equals` | `await expect(this.page).toHaveURL(url => url.pathname + url.search + url.hash === v);` |
+| `url` + `contains` | `await expect(this.page).toHaveURL(url => (url.pathname + url.search + url.hash).includes(v));` |
+| `url` + `not_contains` | `await expect(this.page).toHaveURL(url => !(url.pathname + url.search + url.hash).includes(v));` |
+| `title` + `equals` / `contains` | `await expect(this.page).toHaveTitle(textIs(v));` / `toHaveTitle(textHas(v))` |
+| `title` + `not_contains` | `await expect(this.page).not.toHaveTitle(textHas(v));` |
+
+### Lists (`ASSERTION_WITH_COLLECTION`)
+
+One `Locator` field for **all** items (`this.resultTitles`), built from `collection.selector`, or from stable attributes when they give the same items (`page.getByTestId('result-title')`). Never one locator per item, never `nth()`. With `containerLabel` on the step, the items are inside that container only: `this.searchResults.locator('h3.name')`, or a method that takes the `containerIdentity` values and returns `container.locator(...)`.
+
+`textIs` and `textHas` build case-sensitive patterns from the expected value. Add them to `src/pages/BasePage.ts` as exported functions if they are not there yet:
+
+```ts
+const pattern = (v: string) => v.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+');
+export const textIs = (v: string) => new RegExp(`^\\s*${pattern(v)}\\s*$`);
+export const textHas = (v: string) => new RegExp(pattern(v));
+```
+
+Each row is one retrying check over all items (`items` = the list locator, `v` = `actionValue` or the `valueFrom` variable). Use `textIs` for `equals` / `not_equals` and `textHas` for `contains` / `not_contains`:
+
+| `rule` | `match` | Code |
+|---|---|---|
+| `some` | `equals` / `contains` | `await expect(items.filter({ hasText: textIs(v) }).first()).toBeAttached();` |
+| `some` | `not_equals` / `not_contains` | `await expect(items.filter({ hasNotText: textIs(v) }).first()).toBeAttached();` |
+| `every` | `equals` / `contains` | `await expect(items.filter({ hasNotText: textIs(v) })).toHaveCount(0);` |
+| `every` | `not_equals` / `not_contains` | `await expect(items.filter({ hasText: textIs(v) })).toHaveCount(0);` |
+
+- `allowEmpty` is not `true`: start with `await expect(items.first(), 'the list has items').toBeAttached();`. Without it an empty or broken list passes every `every` row.
+- `collection.attribute` (`href`, `data-status`): filter by an attribute selector instead of text, `items.and(this.page.locator('[href*="/rooms/"]'))` (`=` for equals, `*=` for contains, `~=` for one `class` name; wrap it in `:not(...)` for the `not_` matches).
+
+Example: `every` + `not_contains`, `valueFrom: "Deleted title"`:
+
+```ts
+async assertNoResultShowsDeletedDocument(title: string): Promise<void> {
+  await test.step('Assert no result shows the deleted document', async () => {
+    await expect(this.resultTitles.first(), 'the list has items').toBeAttached();
+    await expect(this.resultTitles.filter({ hasText: textHas(title) }), 'No result shows the deleted document').toHaveCount(0);
+  });
+}
+```
+
+### Custom rules (`customRule`)
+
+- The rule is the tester's specification for the step's element or list. Implement it exactly, as strict as written. `{name}` in the rule is the variable of the step whose `saveAs` is `name` (`ruleValues`): a method parameter, never the recorded value.
+- Use a retrying check: `expect(locator)` where a matcher fits, else `expect.poll` over what the page shows. Read list items with `allInnerTexts()`, one text per item.
+
+  ```ts
+  // customRule: "Prices are sorted from lowest to highest"
+  await expect.poll(async () => {
+    const prices = (await this.prices.allInnerTexts()).map(t => Number(t.replace(/[^\d.]/g, '')));
+    return prices.every((p, i) => i === 0 || prices[i - 1] <= p);
+  }, { message: 'Prices are sorted from lowest to highest' }).toBe(true);
+  ```
+- Unclear, or not checkable from the page: never write a weaker check instead. Make the method body `test.fixme(true, 'Not implemented: <customRule>');` and list the step in the reply.
 
 ## 6. Waits
 
@@ -209,5 +275,6 @@ Follow `tests/rooms/book-a-room-test.spec.ts`. A `CAPTURE` + `valueFrom` pair ad
 2. Every top-level step is covered by a call, in `stepOrder`, and no step is lost.
 3. Existing classes and methods were reused; new page objects are registered in `src/fixtures/test.ts`.
 4. Locators are scoped by container and frame wherever the JSON has one.
-5. No `••••••••`, no hard-coded secrets, no fixed sleeps.
-6. Reply with: the files changed; a table `stepOrder | actionName | page object | code call`; env vars to set; TODO steps left for a person.
+5. Every assertion step has its check. List checks are one check over all items and start with the "has items" check unless `allowEmpty`. Custom rules are implemented as written, or `test.fixme` with the rule.
+6. No `••••••••`, no hard-coded secrets, no fixed sleeps.
+7. Reply with: the files changed; a table `stepOrder | actionName | page object | code call`; env vars to set; TODO steps left for a person; custom rules left as `test.fixme`.

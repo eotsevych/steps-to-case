@@ -1,5 +1,31 @@
 # Changelog · Історія змін
 
+## 1.2.0 — November 2026 · листопад 2026
+
+### English
+
+#### New
+
+- **A new expected-result dialog.** Choose what you check first: **Element**, **List** or **Page**. The text you type is now called **Expected result**; it names the step and is the message of the check. The container can be picked for an element or a list.
+- **Lists.** An assertion can now check a list instead of one element. Choose **List**, click one item (a search result title, the price in a cart row, a table cell): every item like it is highlighted while you point, and the dialog says how many matched and what the first ones show. The list gets the shortest selector that finds exactly those items (`span.price`, not a long path). Pick a **container** to check only the items inside it: they are highlighted in green, the matching items outside it in grey, and the dialog shows both numbers ("3 items of 6 on the page"). Picking or clearing the container counts the items again. Then set the rule, which reads as a sentence: **At least one item** or **Every item**, its **text** or an **attribute** (`href`, `class`), and **equals**, **contains**, **does not equal** or **does not contain** a value. The value can be typed, a saved value, or one of the item texts from the list. "Every item does not contain" is "the deleted document is not in the results". Each item is checked on its own, so text from two items never joins into a false match. A list with no items fails the check. For an **Every item** rule you can tick **Also pass when there are no items** (a filter that may find nothing). **Edit selector** shows the CSS of the list; **Check** highlights what it matches.
+- **Describe in words.** For a check the dialog does not have (sorted by price, a date format), choose **Describe in words…** on an element or a list and write what to check: the AI that writes the test checks it on what you picked. A saved value goes in as `{name}`, and the test uses the value, not a copy.
+- **Field value.** **Field value equals** and **Field value contains** check what is in an input, not its text.
+- **Page.** Check the **URL** or the **title** of the page: **equals**, **contains** or **does not contain**. The URL starts as the path of the current tab, without the site, so the test passes on any environment; a saved value (a booking ID) can be the expected value.
+- **Every expected result checks something.** "Description only" is gone: a check only a person can do is a **Manual** step. A Page check no longer keeps an element or a container picked before. Words-only checks in older recordings still load and export.
+- In the export a list check is `ASSERTION_WITH_COLLECTION` with a `collection` object, a page check is `ASSERTION_ON_PAGE` with `pageCheck`, and a check in words is `customRule`, with `ruleValues` for the saved values it names. The generator skill and its field reference describe them.
+
+### Українська
+
+#### Нове
+
+- **Новий діалог очікуваного результату.** Спершу оберіть, що перевіряєте: **Element**, **List** або **Page**. Текст, який ви вводите, тепер називається **Expected result**: він дає назву кроку і стає повідомленням перевірки. Контейнер можна вибрати для елемента або списку.
+- **Списки.** Перевірка тепер може стосуватися списку, а не одного елемента. Оберіть **List** і клікніть один елемент списку (заголовок результату пошуку, ціну в рядку кошика, клітинку таблиці): поки ви наводите, підсвічуються всі такі елементи, а діалог показує, скільки їх і що в перших із них. Список отримує найкоротший селектор, що знаходить саме ці елементи (`span.price`, а не довгий шлях). Оберіть **контейнер**, щоб перевіряти лише елементи всередині нього: вони підсвічуються зеленим, а такі самі елементи поза ним — сірим, і діалог показує обидва числа («3 items of 6 on the page»). Після вибору чи скидання контейнера елементи перераховуються. Далі задайте правило, яке читається як речення: **At least one item** або **Every item**, його **text** чи **attribute** (`href`, `class`), і **equals**, **contains**, **does not equal** чи **does not contain** значення. Значення можна ввести, взяти збережене або вибрати один із текстів елементів списку. «Every item does not contain» означає «видаленого документа немає в результатах». Кожен елемент перевіряється окремо, тож текст двох елементів ніколи не склеюється в хибний збіг. Порожній список провалює перевірку. Для правила **Every item** можна позначити **Also pass when there are no items** (фільтр, який може нічого не знайти). **Edit selector** показує CSS списку, а **Check** підсвічує, що він знаходить.
+- **Опис словами.** Для перевірки, якої немає в діалозі (сортування за ціною, формат дати), оберіть **Describe in words…** для елемента чи списку і напишіть, що перевірити: AI, який пише тест, перевіряє це на вибраному. Збережене значення вставляється як `{name}`, і тест бере саме значення, а не копію.
+- **Значення поля.** **Field value equals** і **Field value contains** перевіряють, що введено в поле, а не його текст.
+- **Сторінка.** Перевірка **URL** або **заголовка** сторінки: **equals**, **contains** або **does not contain**. URL спочатку дорівнює шляху поточної вкладки без адреси сайту, тож тест проходить на будь-якому середовищі; очікуваним значенням може бути збережене значення (номер бронювання).
+- **Кожен очікуваний результат щось перевіряє.** «Description only» більше немає: перевірка, яку може зробити лише людина, — це крок **Manual**. Перевірка сторінки більше не зберігає елемент чи контейнер, вибрані раніше. Перевірки лише словами зі старіших записів і далі завантажуються та експортуються.
+- В експорті перевірка списку — це `ASSERTION_WITH_COLLECTION` з об'єктом `collection`, перевірка сторінки — `ASSERTION_ON_PAGE` з `pageCheck`, а перевірка словами — `customRule`, зі збереженими значеннями, які воно називає, у `ruleValues`. Скіл генератора і довідник полів описують їх.
+
 ## 1.1.0 — November 2026 · листопад 2026
 
 ### English

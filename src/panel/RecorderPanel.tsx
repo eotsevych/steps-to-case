@@ -1,9 +1,9 @@
 import React, {useEffect, useRef, useState} from 'react';
-import type {ContainerIdentityCandidate, ContainerIdentityField, ElementInfo, ExpectedResult, ExportRecording, HierarchyOption, Precondition, Selectors, TestRecording} from '../types';
+import type {CollectionPick, ContainerIdentityCandidate, ContainerIdentityField, ElementInfo, ExpectedResult, ExportRecording, HierarchyOption, PickerLocation, Precondition, Selectors, TestRecording} from '../types';
 import {useRecorderState} from './useRecorderState';
 import {usePanelSettings} from './usePanelSettings';
 import {TestMetadataForm} from './TestMetadataForm';
-import {ExpectedResultModal} from './ExpectedResultModal';
+import {ExpectedResultModal, type PickedElement} from './ExpectedResultModal';
 import {StepOrganizer} from './StepOrganizer';
 import {SingleStepRecorder} from './SingleStepRecorder';
 import {RecordingView} from './RecordingView';
@@ -27,13 +27,14 @@ interface PrePickedContainer {
   containerHtml?: string;
   identityCandidates?: ContainerIdentityCandidate[];
   similarContainers?: number;
+  containerSelector?: string; // CSS of the container on the page, to scope a list's items
 }
 
 export function RecorderPanel() {
   const {state, send} = useRecorderState();
   const {debugMode} = usePanelSettings();
   const [showExpectedResult, setShowExpectedResult] = useState(false);
-  const [pickedElement, setPickedElement] = useState<{ elementInfo: ElementInfo; selectors: Selectors } | null>(null);
+  const [pickedElement, setPickedElement] = useState<PickedElement | null>(null);
   const [finishRecording, setFinishRecording] = useState<ExportRecording | null>(null);
   const [showAddStep, setShowAddStep] = useState(false);
   const [showAddPrecondition, setShowAddPrecondition] = useState(false);
@@ -55,11 +56,11 @@ export function RecorderPanel() {
   // ignoring the raw ELEMENT_PICKED from the content script which the SW may
   // have already consumed for container picking.
   useEffect(() => {
-    const listener = (message: { type: string; elementInfo?: ElementInfo; selectors?: Selectors; containerHtml?: string; text?: string; actionId?: string; identityCandidates?: ContainerIdentityCandidate[]; similarContainers?: number }, sender: chrome.runtime.MessageSender) => {
+    const listener = (message: { type: string; elementInfo?: ElementInfo; selectors?: Selectors; containerHtml?: string; text?: string; actionId?: string; identityCandidates?: ContainerIdentityCandidate[]; similarContainers?: number; collection?: CollectionPick; fieldValue?: string; containerSelector?: string }, sender: chrome.runtime.MessageSender) => {
       if (sender.tab) return; // ignore messages from content scripts
       if (message.type === 'NOTICE' && message.text) setNotice(message.text);
       if (message.type === 'ELEMENT_PICKED' && message.elementInfo && message.selectors) {
-        setPickedElement({elementInfo: message.elementInfo, selectors: message.selectors});
+        setPickedElement({elementInfo: message.elementInfo, selectors: message.selectors, collection: message.collection, fieldValue: message.fieldValue});
       }
       if (message.type === 'CONTAINER_PRE_PICKED' && message.elementInfo) {
         const el = message.elementInfo;
@@ -67,6 +68,7 @@ export function RecorderPanel() {
           actionId: message.actionId,
           identityCandidates: message.identityCandidates,
           similarContainers: message.similarContainers,
+          containerSelector: message.containerSelector,
           tagName: el.tagName,
           suggestedName: message.selectors?.contextText
             || el.accessibleName || el.ariaLabel || el.innerText?.slice(0, 60) || el.title || el.tagName || '',
@@ -78,6 +80,8 @@ export function RecorderPanel() {
     return () => chrome.runtime.onMessage.removeListener(listener);
   }, []);
 
+  const cancelPick = () => { void send({type: 'ELEMENT_PICKER_STOP'}); };
+
   // While the element/container picker is active, keyboard focus usually stays
   // in the panel — forward Esc (cancel) and ↑/↓ (tree navigation) to the page.
   useEffect(() => {
@@ -85,6 +89,7 @@ export function RecorderPanel() {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
+        e.stopImmediatePropagation();
         void send({type: 'ELEMENT_PICKER_STOP'});
       } else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
         e.preventDefault();
@@ -122,6 +127,16 @@ export function RecorderPanel() {
     setPickedElement(null);
   };
 
+  // What a page check starts from: the path and title of the tab being recorded, read when a dialog opens
+  const [currentTabPage, setCurrentTabPage] = useState<{url: string; title: string} | undefined>();
+  useEffect(() => {
+    if (!showExpectedResult) return;
+    void resolveTargetTab().then(tab => {
+      const context = parseRecordedPageContext(tab?.url || '', tab?.title || '');
+      setCurrentTabPage(context.url ? {url: context.url, title: context.title} : undefined);
+    });
+  }, [showExpectedResult]);
+
   const handleSaveManualStep = async (text: string) => {
     const tab = await resolveTargetTab();
     const page = parseRecordedPageContext(tab?.url || '', tab?.title || '');
@@ -153,12 +168,15 @@ export function RecorderPanel() {
     // Build a standalone assert action with current page context
     const tab = await resolveTargetTab();
     const page = parseRecordedPageContext(tab?.url || '', tab?.title || '');
+    // The worker gives the pending container to the next step: a Page check must not take it
+    if (!result.assertion?.element && state.pendingContainer) await handleClearPendingContainer();
 
     const assertAction = {
       id: '',
       type: 'assert' as const,
       timestamp: 0,
-      element: pickedElement?.elementInfo || {
+      // A Page check has no element, even when one was picked before switching to Page
+      element: (result.assertion?.element && pickedElement?.elementInfo) || {
         tagName: '',
         textContent: result.description,
         accessibleName: result.description,
@@ -166,7 +184,7 @@ export function RecorderPanel() {
         attributes: {},
       },
       page,
-      selectors: pickedElement?.selectors || {
+      selectors: (result.assertion?.element && pickedElement?.selectors) || {
         primary: {type: 'css' as const, value: '', score: 100},
         alternatives: [],
       },
@@ -179,13 +197,32 @@ export function RecorderPanel() {
   };
 
   /** Every element pick starts here, so a pick for an assertion is never taken for a capture. */
-  const startPick = (capture: boolean, pageUrl?: string) => {
+  const startPick = (capture: boolean, location?: PickerLocation, collection = false) => {
     setCapturing(capture);
     if (capture) setPickedElement(null);
-    return send({type: 'ELEMENT_PICKER_START', pageUrl});
+    // A list is counted inside the container picked for it
+    return send({type: 'ELEMENT_PICKER_START', ...location, collection, within: collection ? location?.within : undefined});
   };
 
-  const handlePickElement = () => startPick(false);
+  const pendingLocation = {within: state.pendingContainer?.selector};
+  const handlePickElement = (target?: string) => startPick(false, pendingLocation, target === 'collection');
+  const editedAction = state.actions.find(a => a.id === editingAssertionState?.actionId);
+  const editedLocation = {
+    pageUrl: editedAction?.page.url,
+    pageDomain: editedAction?.page.domain,
+    within: editedAction?.containerContext?.selector,
+  };
+
+  /** What an edited list selector matches on the page the list was picked on. */
+  const checkCollection = async (selector: string, shorten = false, location?: PickerLocation): Promise<CollectionPick | { error: string }> => {
+    const reply = await send({type: 'CHECK_COLLECTION', selector, shorten, ...location}) as
+      (Partial<CollectionPick> & { ok?: boolean; error?: string }) | undefined;
+    if (!reply?.ok || typeof reply.count !== 'number') return {error: reply?.error || 'The page did not answer. Is it still open?'};
+    return {
+      selector: reply.selector ?? selector, count: reply.count, itemTexts: reply.itemTexts ?? [],
+      ...(reply.pageCount !== undefined ? {pageCount: reply.pageCount} : {}),
+    };
+  };
 
   // Declared before the effect below: a pick and the picker closing can arrive in one render
   useEffect(() => {
@@ -306,6 +343,7 @@ export function RecorderPanel() {
         containerHtml: prePickedElement.containerHtml,
         identity,
         identityUnique,
+        selector: prePickedElement.containerSelector,
       },
     });
     setPrePickedElement(null);
@@ -329,8 +367,8 @@ export function RecorderPanel() {
       resultIndex: editingAssertionState.resultIndex,
       result,
       // A re-picked element becomes the assert step's element (the exporter reads it from there)
-      element: pickedElement?.elementInfo,
-      selectors: pickedElement?.selectors,
+      element: result.assertion?.element ? pickedElement?.elementInfo : undefined,
+      selectors: result.assertion?.element ? pickedElement?.selectors : undefined,
     });
     setEditingAssertionState(null);
     setPickedElement(null);
@@ -470,7 +508,10 @@ export function RecorderPanel() {
             onPickContainer={actionHandlers.onPickContainer}
             onRemoveContainer={actionHandlers.onRemoveContainer}
             baseUrl={state.baseUrl}
-            onPickElement={(pageUrl) => startPick(false, pageUrl)}
+            onPickElement={(location, collection) => startPick(false, location, collection)}
+            onCheckCollection={checkCollection}
+            pickerTarget={state.pickerTarget}
+            onCancelPick={cancelPick}
             pickedElement={pickedElement}
             onClearPickedElement={() => {
               setPickedElement(null);
@@ -506,9 +547,13 @@ export function RecorderPanel() {
       {/* Expected Result Modal — add new */}
       {showExpectedResult && (
         <ExpectedResultModal
+          pickerTarget={state.pickerTarget}
+          onCancelPick={cancelPick}
           onSave={handleSaveExpectedResult}
           onCancel={() => dismissCapturedModal(() => setShowExpectedResult(false))}
           onPickElement={handlePickElement}
+          onCheckCollection={(selector, shorten) => checkCollection(selector, shorten, pendingLocation)}
+          currentPage={currentTabPage}
           pickedElement={pickedElement}
           pendingContainer={state.pendingContainer}
           onPickContainer={handlePickContainerPre}
@@ -520,17 +565,20 @@ export function RecorderPanel() {
       {/* Edit Assertion Modal */}
       {editingAssertionState && (
         <ExpectedResultModal
+          pickerTarget={state.pickerTarget}
+          onCancelPick={cancelPick}
           title="Edit Assertion"
-          initialResult={state.actions
-            .find(a => a.id === editingAssertionState.actionId)
-            ?.expectedResults?.[editingAssertionState.resultIndex]}
+          initialResult={editedAction?.expectedResults?.[editingAssertionState.resultIndex]}
           onSave={handleSaveEditedAssertion}
           onCancel={() => {
             setEditingAssertionState(null);
             setPickedElement(null);
             send({type: 'ELEMENT_PICKER_STOP'});
           }}
-          onPickElement={handlePickElement}
+          onPickElement={(target) => startPick(false, editedLocation, target === 'collection')}
+          onCheckCollection={(selector, shorten) => checkCollection(selector, shorten, editedLocation)}
+          currentPage={editedAction?.page}
+          pendingContainer={editedAction?.containerContext}
           pickedElement={pickedElement}
           vault={buildVault(state.actions, editingAssertionState.actionId)}
         />

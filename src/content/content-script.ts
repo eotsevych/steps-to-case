@@ -4,6 +4,7 @@ import type { ActionType, DescriptionAnchor, TriggeredRequest } from '../types';
 import {
   collectAllDescriptionCandidates,
   collectElementInfo,
+  collectFieldValue,
   collectPageContext,
   findDescription,
   getDescriptionAnchors,
@@ -22,6 +23,7 @@ import {
 } from '../injected/selectorGenerator';
 import { stripContainerHtml } from '../injected/containerHtml';
 import { collectContainerIdentity } from '../injected/containerIdentity';
+import { checkCollection, matchCollection, uniqueCss } from '../injected/collectionSelector';
 import { isSecretInput, watchSecretInputs } from '../injected/secretInputs';
 import {
   DEFAULT_SETTINGS,
@@ -45,8 +47,15 @@ let isPickingElement = false;
 let highlightOverlay: HTMLElement | null = null;
 let pickerBanner: HTMLElement | null = null;
 let targetHighlightOverlay: HTMLElement | null = null;
+let pickerRequest: number | undefined;
 let containerPickTargetEl: Element | null = null;
 let isContainerPicking = false; // true when picking a container (pre-pick or post-hoc)
+let isCollectionPicking = false; // true when picking one item of a list: all its look-alikes are highlighted
+let collectionOverlay: HTMLElement | null = null;
+let collectionItems: Element[] = [];
+let collectionOutside: Element[] = []; // matched by the list selector, but outside the list's container
+let collectionWithin: Element | null = null; // the container a list is picked in
+let collectionHideTimer: ReturnType<typeof setTimeout> | null = null;
 let walkEl: Element | null = null;
 let walkStack: Element[] = [];
 let pickerHoverRawEl: Element | null = null; // exact element under the cursor, for descending
@@ -75,9 +84,11 @@ function teardownInvalidatedContext() {
   isRecording = false;
   isPickingElement = false;
   isContainerPicking = false;
+  isCollectionPicking = false;
   walkEl = null;
   walkStack = [];
   hideHighlight();
+  hideCollectionHighlight();
   hidePickerBanner();
   hideTargetHighlight();
   document.removeEventListener('mousemove', handleMouseOver, true);
@@ -254,6 +265,8 @@ function createHighlightOverlay(): HTMLElement {
   return overlay;
 }
 
+const PICKER_HINT = 'Alt/Shift+scroll or ↑/↓ arrows to navigate up/down the tree. Click to confirm, Esc to cancel.';
+
 function createPickerBanner(): HTMLElement {
   const banner = document.createElement('div');
   banner.id = 'qa-recorder-picker-banner';
@@ -276,7 +289,7 @@ function createPickerBanner(): HTMLElement {
     display: none;
     box-shadow: 0 10px 30px rgba(15, 23, 42, 0.24);
   `;
-  banner.textContent = 'Alt/Shift+scroll or ↑/↓ arrows to navigate up/down the tree. Click to confirm, Esc to cancel.';
+  banner.textContent = PICKER_HINT;
   (document.body ?? document.documentElement).appendChild(banner);
   return banner;
 }
@@ -309,7 +322,90 @@ function hideHighlight() {
 }
 
 function hidePickerBanner() {
-  if (pickerBanner) pickerBanner.style.display = 'none';
+  if (pickerBanner) {
+    pickerBanner.style.display = 'none';
+    pickerBanner.textContent = PICKER_HINT;
+  }
+}
+
+// One box per list item, so the tester sees every element a list assertion will check
+const MAX_COLLECTION_BOXES = 300;
+
+function drawCollectionHighlight() {
+  if (!collectionOverlay) {
+    collectionOverlay = document.createElement('div');
+    collectionOverlay.id = 'qa-recorder-collection-highlight';
+    collectionOverlay.style.cssText = 'position: fixed; inset: 0; pointer-events: none; z-index: 2147483646;';
+    (document.body ?? document.documentElement).appendChild(collectionOverlay);
+  }
+  const box = (item: Element, inScope: boolean) => {
+    const rect = item.getBoundingClientRect();
+    const el = document.createElement('div');
+    el.style.cssText = `position: fixed; left: ${rect.left}px; top: ${rect.top}px; width: ${rect.width}px; height: ${rect.height}px;
+      box-sizing: border-box; ${inScope
+        ? 'border: 2px dashed #16a34a; background: rgba(22, 163, 74, 0.12);'
+        : 'border: 1px dashed #9ca3af; background: rgba(156, 163, 175, 0.08);'}`;
+    return el;
+  };
+  collectionOverlay.replaceChildren(
+    ...collectionOutside.slice(0, MAX_COLLECTION_BOXES).map(item => box(item, false)),
+    ...collectionItems.slice(0, MAX_COLLECTION_BOXES).map(item => box(item, true)),
+  );
+  collectionOverlay.style.display = 'block';
+}
+
+/** Green: the list's items; grey: what the selector also finds outside the list's container. */
+function showCollectionHighlight(items: Element[], hideAfterMs?: number, outside: Element[] = []) {
+  if (collectionHideTimer) clearTimeout(collectionHideTimer);
+  collectionHideTimer = null;
+  collectionItems = items;
+  collectionOutside = outside;
+  drawCollectionHighlight();
+  window.addEventListener('scroll', redrawCollectionHighlight, true);
+  window.addEventListener('resize', redrawCollectionHighlight, true);
+  if (hideAfterMs) collectionHideTimer = setTimeout(hideCollectionHighlight, hideAfterMs);
+}
+
+function redrawCollectionHighlight() {
+  if (collectionItems.length) drawCollectionHighlight();
+}
+
+function hideCollectionHighlight() {
+  if (collectionHideTimer) clearTimeout(collectionHideTimer);
+  collectionHideTimer = null;
+  collectionItems = [];
+  collectionOutside = [];
+  if (collectionOverlay) collectionOverlay.style.display = 'none';
+  window.removeEventListener('scroll', redrawCollectionHighlight, true);
+  window.removeEventListener('resize', redrawCollectionHighlight, true);
+}
+
+const MISSING_COLLECTION_CONTAINER = 'The list container could not be found. Pick the container again.';
+
+/** The list's container on the page, from the selector kept when it was picked; null when it is gone or unknown. */
+function containerFor(selector: unknown): Element | null {
+  if (typeof selector !== 'string' || !selector) return null;
+  try {
+    return queryScoped(selector)[0] ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** While picking a list item: highlight the item's look-alikes and say how many there are. */
+function previewCollection(el: Element) {
+  if (el === document.documentElement || el === document.body) {
+    hideCollectionHighlight();
+    return;
+  }
+  const { pick, items, outside } = matchCollection(el, collectionWithin);
+  showCollectionHighlight(items.length ? items : [el], undefined, outside);
+  if (pickerBanner) {
+    const count = `${pick.count} item${pick.count === 1 ? '' : 's'}`;
+    pickerBanner.textContent = pick.pageCount === undefined
+      ? `${count} match. ${PICKER_HINT}`
+      : `${count} in the container, ${pick.pageCount} on the page. ${PICKER_HINT}`;
+  }
 }
 
 function findTargetElement(
@@ -459,7 +555,7 @@ function isPickerUiElement(el: Element | null): boolean {
   return el === highlightOverlay
     || el === targetHighlightOverlay
     || el === pickerBanner
-    || !!el.closest('#qa-recorder-highlight, #qa-recorder-picker-banner');
+    || !!el.closest('#qa-recorder-highlight, #qa-recorder-picker-banner, #qa-recorder-collection-highlight');
 }
 
 // Returns the element itself, only skipping the picker's own overlay/banner.
@@ -476,11 +572,29 @@ function getWalkCandidate(el: Element | null): Element | null {
   return current ? getClickableTarget(current) : null;
 }
 
+const LIST_ITEM_SNAP_HOPS = 3;
+
+/**
+ * A list item is the field the tester points at (a price, a title link), not the row around it:
+ * only text inside a link or button ("<a>Process for <em>Block</em></a>") moves up to it. ↑ still walks to the row.
+ */
+function getListItemCandidate(el: Element | null): Element | null {
+  const exact = getExactCandidate(el);
+  let node = exact;
+  for (let hops = 0; node && hops <= LIST_ITEM_SNAP_HOPS; hops++, node = node.parentElement) {
+    if (node.matches('a, button, input, select, textarea, label, [role="link"], [role="button"], [role="option"], [role="menuitem"], [role="tab"]')) {
+      return node;
+    }
+  }
+  return exact;
+}
+
 // Sets the walk element exactly as given — used by tree navigation, which
 // must move one level at a time without snapping to clickable ancestors.
 function applyWalkElement(el: Element) {
   walkEl = el;
   highlightElement(el);
+  if (isCollectionPicking) previewCollection(el);
   logPickerDebug('walk element updated', {
     walkEl: describePickerElement(el),
     stackDepth: walkStack.length,
@@ -506,7 +620,7 @@ function handlePickerMove(event: MouseEvent) {
 
   // Container picking targets the exact hovered element — snapping to a
   // "clickable" ancestor jumps to huge wrappers (tabpanels etc. carry tabindex).
-  const target = isContainerPicking ? pickerHoverRawEl : getWalkCandidate(raw);
+  const target = isContainerPicking ? pickerHoverRawEl : isCollectionPicking ? getListItemCandidate(raw) : getWalkCandidate(raw);
   if (!target) {
     logPickerDebug('mousemove ignored: no target', {
       x: event.clientX,
@@ -624,7 +738,7 @@ function handlePickerKeyDown(event: KeyboardEvent) {
     event.stopPropagation();
     event.stopImmediatePropagation();
     logPickerDebug('escape pressed: cancelling pick');
-    safeRuntimeSendMessage({ type: 'PICK_CANCELLED' });
+    safeRuntimeSendMessage({ type: 'PICK_CANCELLED', pickerRequest });
     stopPicking();
     return;
   }
@@ -936,7 +1050,7 @@ function handleClick(event: MouseEvent) {
 
     // Use walkEl as-is — the user may have navigated to a specific ancestor;
     // re-snapping to a clickable target would silently change their choice.
-    const pickedTarget = walkEl ?? getWalkCandidate(target);
+    const pickedTarget = walkEl ?? (isCollectionPicking ? getListItemCandidate(target) : getWalkCandidate(target));
     if (!pickedTarget) return;
 
     const elementInfo = collectElementInfo(pickedTarget);
@@ -950,6 +1064,7 @@ function handleClick(event: MouseEvent) {
 
     const pickedMessage: Record<string, unknown> = {
       type: 'ELEMENT_PICKED',
+      pickerRequest,
       elementInfo,
       selectors,
     };
@@ -958,7 +1073,10 @@ function handleClick(event: MouseEvent) {
     if (containerPickTargetEl || isContainerPicking) {
       pickedMessage.containerHtml = stripContainerHtml(pickedTarget);
       Object.assign(pickedMessage, collectContainerIdentity(pickedTarget));
+      pickedMessage.containerSelector = uniqueCss(pickedTarget);
     }
+    if (isCollectionPicking) pickedMessage.collection = matchCollection(pickedTarget, collectionWithin).pick;
+    else if (!containerPickTargetEl && !isContainerPicking) pickedMessage.fieldValue = collectFieldValue(pickedTarget);
 
     safeRuntimeSendMessage(pickedMessage);
 
@@ -1270,11 +1388,14 @@ function stopPicking() {
   });
   isPickingElement = false;
   isContainerPicking = false;
+  isCollectionPicking = false;
+  collectionWithin = null;
   walkEl = null;
   walkStack = [];
   pickerHoverRawEl = null;
   pickerLeftShiftPressed = false;
   hideHighlight();
+  hideCollectionHighlight();
   hidePickerBanner();
   hideTargetHighlight();
   window.removeEventListener('scroll', updateTargetHighlight, true);
@@ -1315,15 +1436,46 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         sendResponse({ ok: true });
         break;
       case 'PICK_ELEMENT':
+        if (isPickingElement) stopPicking();
+        pickerRequest = message.pickerRequest;
         isContainerPicking = false;
+        isCollectionPicking = message.collection === true;
+        collectionWithin = isCollectionPicking ? containerFor(message.within) : null;
+        if (isCollectionPicking && message.within !== undefined && !collectionWithin) {
+          stopPicking();
+          safeRuntimeSendMessage({ type: 'PICK_CANCELLED', pickerRequest, error: MISSING_COLLECTION_CONTAINER });
+          sendResponse({ ok: false, error: MISSING_COLLECTION_CONTAINER });
+          break;
+        }
         startPicking();
         sendResponse({ ok: true });
         break;
       case 'PICK_CONTAINER':
+        if (isPickingElement) stopPicking();
+        pickerRequest = message.pickerRequest;
         isContainerPicking = true;
         startPicking();
         sendResponse({ ok: true });
         break;
+      case 'CHECK_COLLECTION': {
+        // A list selector the tester edited: highlight what it matches for a moment and report it
+        const within = containerFor(message.within);
+        if (message.within !== undefined && !within) {
+          hideCollectionHighlight();
+          sendResponse({ ok: false, error: MISSING_COLLECTION_CONTAINER });
+          break;
+        }
+        const checked = typeof message.selector === 'string'
+          ? checkCollection(message.selector, within, message.shorten === true)
+          : null;
+        if (!checked) {
+          sendResponse({ ok: false, error: 'Not a valid CSS selector' });
+          break;
+        }
+        showCollectionHighlight(checked.items, 4000, checked.pageItems.filter(item => !checked.items.includes(item)));
+        sendResponse({ ok: true, ...checked.pick });
+        break;
+      }
       case 'CANCEL_PICK':
         stopPicking();
         sendResponse({ ok: true });
@@ -1340,6 +1492,8 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         sendResponse({ ok: true });
         break;
       case 'HIGHLIGHT_AND_PICK':
+        if (isPickingElement) stopPicking();
+        pickerRequest = message.pickerRequest;
         isContainerPicking = true;
         highlightTargetElement(message.selector, message.candidateSelectors, message.targetText);
         startPicking();

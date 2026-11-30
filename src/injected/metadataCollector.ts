@@ -1,6 +1,7 @@
 import type { DescriptionAnchor, DescriptionCandidate, ElementInfo, HierarchyOption, PageContext } from '../types';
 import { DEFAULT_DESCRIPTION_HIERARCHY } from '../lib/hierarchy';
 import { DEFAULT_DESCRIPTION_ANCHORS } from '../lib/settings';
+import { PASSWORD_MASK } from '../lib/exporter';
 import { parseRecordedPageContext } from '../lib/pageUrl';
 import {
   buttonLikeInputValue,
@@ -426,6 +427,15 @@ function getParentContextName(el: Element): string {
     ancestor = ancestor.parentElement;
   }
   return '';
+}
+
+/** Snapshot a native field for the picker without persisting it in the element metadata. */
+export function collectFieldValue(el: Element): string | undefined {
+  if (isSecretInput(el)) return PASSWORD_MASK;
+  if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement) {
+    return el.value;
+  }
+  return undefined;
 }
 
 export function collectElementInfo(el: Element): ElementInfo {

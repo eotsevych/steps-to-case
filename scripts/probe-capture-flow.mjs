@@ -30,8 +30,10 @@ try {
   const capture = panel.locator('[data-qa="capture-value-btn"]');
   const steps = panel.locator('[data-qa="action-description"]');
   const nameInput = panel.locator('[data-qa="action-edit-input"]');
+  const pickerBanner = site.locator('#qa-recorder-picker-banner');
 
   const pick = async selector => {
+    await pickerBanner.waitFor();
     await site.bringToFront();
     await site.click(selector);
     await panel.bringToFront();
@@ -69,7 +71,11 @@ try {
 
   // 4. Capture cancelled with Esc: the next pick, for an assertion, is not taken for a capture
   await capture.click();
-  await panel.keyboard.press('Escape');
+  await pickerBanner.waitFor();
+  await site.bringToFront();
+  await site.keyboard.press('Escape');
+  await pickerBanner.waitFor({ state: 'hidden' });
+  await panel.bringToFront();
   await panel.getByRole('button', { name: 'Assertion', exact: true }).click();
   await panel.locator('[data-qa="pick-element-btn"]').click();
   await pick('.info-value');

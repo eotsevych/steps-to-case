@@ -29,7 +29,6 @@ const state: RecordingState = { ...defaultState };
 let activeTabId: number | undefined;
 let stateReady = false;
 let containerPickActionId: string | undefined;
-let containerPrePickMode = false;
 
 function normalizeStateShape() {
   const rawState = state as unknown as Record<string, unknown>;
@@ -84,7 +83,7 @@ async function restoreState() {
   if (stored.recorderState) {
     Object.assign(state, stored.recorderState);
     normalizeStateShape();
-    state.isElementPickerActive = false;
+    clearPickerState();
     if (!state.mode) state.mode = 'full';
     if (!state.manualSteps) state.manualSteps = [];
     if (!state.preconditions) state.preconditions = [];
@@ -112,6 +111,7 @@ function resetState() {
     baseUrl: undefined,
     pendingContainer: undefined,
     isElementPickerActive: false,
+    pickerTarget: undefined,
     tabIds: undefined,
   });
   activeTabId = undefined;
@@ -188,27 +188,52 @@ let pickTabId: number | undefined;
  * Picking must happen on the step's page — otherwise the element belongs to some other page.
  * The recording tab wins when it shows the page; else any tab the user has open on it.
  */
-async function findPickTab(pageUrl: string | undefined): Promise<number | undefined> {
+async function findPickTab(pageUrl: string | undefined, pageDomain?: string): Promise<number | undefined> {
   if (!pageUrl) return getResolvedTabId(undefined);
   const recorded = await getTabIfUsable(activeTabId);
-  const viewed = await chrome.tabs.query({ active: true, windowType: 'normal' }).catch(() => []);
-  const tab = [recorded, ...viewed].find(t => t?.id !== undefined && (!t.url || getPath(t.url) === pageUrl));
-  return tab?.id;
+  const matchesPage = (tab?: chrome.tabs.Tab) => {
+    if (tab?.id === undefined || !tab.url) return false;
+    const page = parseRecordedPageContext(tab.url);
+    return page.url === pageUrl && (!pageDomain || page.domain === pageDomain);
+  };
+  if (matchesPage(recorded)) return recorded?.id;
+  const tabs = await chrome.tabs.query({ windowType: 'normal' }).catch(() => []);
+  return (tabs.find(tab => tab.active && matchesPage(tab)) ?? tabs.find(matchesPage))?.id;
+}
+
+let pickerRequest = 0;
+let pickerCommands = Promise.resolve();
+
+function clearPickerState() {
+  state.isElementPickerActive = false;
+  state.pickerTarget = undefined;
+  containerPickActionId = undefined;
+}
+
+async function cancelPickOnTab(tabId: number | undefined) {
+  if (tabId === undefined) return;
+  await chrome.tabs.sendMessage(tabId, { source: 'qa-recorder-control', type: 'CANCEL_PICK' }).catch(() => {});
 }
 
 /** Resolve the pick tab, or tell the user to open the step's page. */
-async function startPick(pageUrl: string | undefined, message: Record<string, unknown>) {
-  const tabId = await findPickTab(pageUrl);
-  if (tabId === undefined) {
-    state.isElementPickerActive = false;
-    containerPrePickMode = false;
-    containerPickActionId = undefined;
-    broadcastState();
-    notify(`Open ${pageUrl} in the browser first — the element has to come from that step's page.`);
-    return;
-  }
-  pickTabId = tabId;
-  sendToTab(tabId, message);
+function startPick(pageUrl: string | undefined, message: Record<string, unknown>, pageDomain?: string) {
+  const request = ++pickerRequest;
+  // Keep start/stop commands ordered even if resolving the tab or injecting the picker takes time.
+  pickerCommands = pickerCommands.then(async () => {
+    if (request !== pickerRequest) return;
+    const tabId = await findPickTab(pageUrl, pageDomain);
+    if (request !== pickerRequest) return;
+    if (pickTabId !== tabId) await cancelPickOnTab(pickTabId);
+    if (request !== pickerRequest) return;
+    if (tabId === undefined) {
+      clearPickerState();
+      broadcastState();
+      notify(`Open ${pageUrl} in the browser first — the element has to come from that step's page.`);
+      return;
+    }
+    pickTabId = tabId;
+    await sendToTab(tabId, { ...message, pickerRequest: request });
+  });
 }
 
 const getPath = normalizeRecordedPageUrl;
@@ -648,6 +673,7 @@ function handleMessage(
         baseUrl: imported.baseUrl,
         pendingContainer: undefined,
         isElementPickerActive: false,
+        pickerTarget: undefined,
         tabIds: undefined,
       });
       broadcastState();
@@ -835,27 +861,45 @@ function handleMessage(
 
     case 'ELEMENT_PICKER_START': {
       state.isElementPickerActive = true;
-      void startPick(message.pageUrl, { source: 'qa-recorder-control', type: 'PICK_ELEMENT' });
+      state.pickerTarget = 'element';
+      containerPickActionId = undefined;
+      void startPick(message.pageUrl, {
+        source: 'qa-recorder-control', type: 'PICK_ELEMENT', collection: message.collection === true, within: message.within,
+      }, message.pageDomain);
       broadcastState();
       sendResponse({ ok: true });
       return;
     }
 
     case 'ELEMENT_PICKER_STOP': {
-      state.isElementPickerActive = false;
-      containerPrePickMode = false;
-      containerPickActionId = undefined;
-      const resolveStopTab = getResolvedTabId(message.tabId ?? pickTabId);
-      resolveStopTab.then(tabId => {
-        if (tabId) {
-          sendToTab(tabId, {
-            source: 'qa-recorder-control',
-            type: 'CANCEL_PICK',
-          });
-        }
-      });
+      clearPickerState();
+      pickerRequest++;
+      pickerCommands = pickerCommands.then(() => cancelPickOnTab(message.tabId ?? pickTabId));
       broadcastState();
       sendResponse({ ok: true });
+      return;
+    }
+
+    case 'CHECK_COLLECTION': {
+      // Ask the page the list was picked on (top frame) what an edited list selector matches
+      const checkTab = message.pageUrl
+        ? findPickTab(message.pageUrl, message.pageDomain)
+        : getResolvedTabId(pickTabId);
+      void checkTab.then(async tabId => {
+        if (tabId === undefined) {
+          sendResponse({ ok: false, error: message.pageUrl
+            ? `Open ${message.pageUrl} in the browser and check the selector again.`
+            : 'No page to check the selector on' });
+          return;
+        }
+        try {
+          sendResponse(await chrome.tabs.sendMessage(tabId,
+            { source: 'qa-recorder-control', type: 'CHECK_COLLECTION', selector: message.selector, within: message.within, shorten: message.shorten },
+            { frameId: 0 }));
+        } catch (e) {
+          sendResponse({ ok: false, error: e instanceof Error ? e.message : String(e) });
+        }
+      });
       return;
     }
 
@@ -876,17 +920,22 @@ function handleMessage(
     }
 
     case 'PICK_CANCELLED':
-      // Content script cancelled the pick (Esc) — reset picker state
-      state.isElementPickerActive = false;
-      containerPrePickMode = false;
-      containerPickActionId = undefined;
+      if (message.pickerRequest !== pickerRequest || !state.isElementPickerActive) {
+        sendResponse({ ok: false });
+        return;
+      }
+      if (message.error) notify(message.error);
+      clearPickerState();
       broadcastState();
       sendResponse({ ok: true });
       return;
 
     case 'ELEMENT_PICKED':
-      state.isElementPickerActive = false;
-      if (containerPickActionId || containerPrePickMode) {
+      if (message.pickerRequest !== pickerRequest || !state.isElementPickerActive) {
+        sendResponse({ ok: false });
+        return;
+      }
+      if (state.pickerTarget === 'container') {
         // Container pick, for an existing step (actionId) or for the next one: the panel asks for
         // the name and identity, then replies with SET_ACTION_CONTAINER or SET_PENDING_CONTAINER.
         chrome.runtime.sendMessage({
@@ -897,19 +946,20 @@ function handleMessage(
           containerHtml: message.containerHtml,
           identityCandidates: message.identityCandidates,
           similarContainers: message.similarContainers,
+          containerSelector: message.containerSelector,
         }).catch(() => {});
-        containerPrePickMode = false;
-        containerPickActionId = undefined;
-        broadcastState();
       } else {
         // Existing assertion picker flow — forward to panel
         chrome.runtime.sendMessage({
           type: 'ELEMENT_PICKED',
           elementInfo: message.elementInfo,
           selectors: message.selectors,
+          collection: message.collection,
+          fieldValue: message.fieldValue,
         }).catch(() => {});
-        broadcastState();
       }
+      clearPickerState();
+      broadcastState();
       sendResponse({ ok: true });
       return;
 
@@ -925,6 +975,7 @@ function handleMessage(
 
     case 'HIGHLIGHT_AND_PICK_CONTAINER': {
       state.isElementPickerActive = true;
+      state.pickerTarget = 'container';
       containerPickActionId = message.actionId;
       const stepAction = findAction(state.actions, message.actionId)
         ?? state.pages.map(page => findAction(page.actions, message.actionId)).find(Boolean);
@@ -943,7 +994,7 @@ function handleMessage(
 
     case 'PICK_CONTAINER_PRE': {
       state.isElementPickerActive = true;
-      containerPrePickMode = true;
+      state.pickerTarget = 'container';
       containerPickActionId = undefined;
       void startPick(message.pageUrl, { source: 'qa-recorder-control', type: 'PICK_CONTAINER' });
       broadcastState();

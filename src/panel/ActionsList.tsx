@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import type { Action, HierarchyOption } from '../types';
 import { NAME_TOKEN, containerText } from '../lib/stepName';
-import { assertionLabels, getStepSummary, getStepTextTemplate, getStepTypeBadge, normalizeStepTemplate } from './stepDisplay';
+import { assertionLabel, assertionValueText, getStepSummary, getStepTextTemplate, getStepTypeBadge, normalizeStepTemplate } from './stepDisplay';
 import { Button } from './components/ui/button';
 import { Badge } from './components/ui/badge';
 import { Container, Trash2, Pencil, Check, X, GripVertical } from 'lucide-react';
@@ -171,16 +171,11 @@ export function ActionsList({ actions, onRemoveSubAction, onDeleteAction, onUpda
             {action.type === 'assert' && action.expectedResults?.[0]?.assertion && (
               <div className={`${stepRow.detailLine} flex items-center gap-1.5 flex-wrap`}>
                 <span className="font-medium text-green-700">
-                  {assertionLabels[action.expectedResults[0].assertion.type] || action.expectedResults[0].assertion.type}
+                  {assertionLabel(action.expectedResults[0].assertion)}
                 </span>
-                {action.expectedResults[0].assertion.element?.selector && (
-                  <span className="text-muted-foreground font-mono break-all">
-                    {action.expectedResults[0].assertion.element.selector.slice(0, stepDetailLimits.selector)}
-                  </span>
-                )}
                 {action.expectedResults[0].assertion.expectedValue && (
                   <span className="text-muted-foreground">
-                    &ldquo;{action.expectedResults[0].assertion.expectedValue.slice(0, stepDetailLimits.expectedValue)}&rdquo;
+                    {assertionValueText(action.expectedResults[0].assertion, stepDetailLimits.expectedValue)}
                   </span>
                 )}
               </div>

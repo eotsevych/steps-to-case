@@ -64,7 +64,7 @@ Get the verb of a `RECORDED` step from `actionType` when it is present. Older re
 |---|---|
 | `RECORDED` | One action method. Value from `actionValue`. |
 | `CAPTURE` | A method that reads the element's text at run time and returns it. The test keeps it in a variable named from `saveAs`. Never hard-code its `actionValue`. |
-| `ASSERTION_WITH_ELEMENT` | {{ASSERTION_PLACEMENT}} |
+| `ASSERTION_WITH_ELEMENT`, `ASSERTION_WITH_COLLECTION`, `ASSERTION_ON_PAGE` | {{ASSERTION_PLACEMENT}} |
 | `ASSERTION_WITHOUT_ELEMENT`, `MANUAL` | A method with an empty body and a `// TODO: <actionName>` comment. The test calls it and continues. Never invent UI actions for them. |
 | `MANUAL_WITHOUT_ELEMENT` (comment) | A one-line code comment above the sub-steps it labels. |
 | `COMBINED` | One method that does all its sub-actions, named from `actionName`. |
@@ -75,7 +75,7 @@ Get the verb of a `RECORDED` step from `actionType` when it is present. Older re
 
 ## 3. Locators
 
-Build each locator from the element fields. There are no selectors in the JSON. Pick the first option that is unique on the page:
+Build each locator from the element fields. There are no element selectors in the JSON (only the list selector of `ASSERTION_WITH_COLLECTION`, see 5). Pick the first option that is unique on the page:
 
 {{LOCATOR_ORDER}}
 
@@ -114,8 +114,48 @@ Example in this project's syntax:
 | `checked` / `unchecked` | `{{ASSERT_CHECKED}}` / `{{ASSERT_UNCHECKED}}` |
 | `text_equals` | `{{ASSERT_TEXT_EQUALS}}` with `actionValue` |
 | `text_contains` | `{{ASSERT_TEXT_CONTAINS}}` with `actionValue` |
+| `value_equals` | `{{ASSERT_VALUE_EQUALS}}` with `actionValue`: the field's current value, not its text |
+| `value_contains` | `{{ASSERT_VALUE_CONTAINS}}` with `actionValue` |
+| `custom` | What `customRule` says, on this element (see "Custom rules" below) |
+| `collection` | A list check (see "Lists" below) |
 
 - `valueFrom` present: the expected text is the variable of the step whose `saveAs` has that name, not the literal `actionValue`.
+- Pass `expectedResultsDescription` as the assertion message where the assertion library takes one.
+
+### The page (`ASSERTION_ON_PAGE`)
+
+`pageCheck.property` is `url` or `title`; `pageCheck.match` is `equals`, `contains` or `not_contains`; the value is `actionValue` or the `valueFrom` variable.
+
+- A URL value has no origin (`/booking/4821?step=2`). Compare it with the page's path + query + hash, never with a full URL, so the test passes on every environment.
+- Use the library's retrying page checks.
+
+```{{LANG}}
+{{PAGE_ASSERT_EXAMPLE}}
+```
+
+### Lists (`ASSERTION_WITH_COLLECTION`)
+
+The items are the elements that match `collection.selector` (see "A list" in the reference). Make it a locator for all items in the page object, from stable attributes when they give the same items; never one locator per item. With `containerLabel` on the step, the items are only those inside that container: locate the container (with `containerIdentity` as parameters), then the items inside it. Read each item's text (or `collection.attribute`) on its own, never the text of the whole list.
+
+| `collection.rule` + `match` | Passes when |
+|---|---|
+| `some` + `equals` / `contains` | at least one item equals / contains the value |
+| `some` + `not_equals` / `not_contains` | at least one item does not equal / does not contain the value |
+| `every` + `equals` / `contains` | every item equals / contains the value |
+| `every` + `not_equals` / `not_contains` | no item equals / contains the value |
+| `custom` | what `customRule` says (see "Custom rules" below) |
+
+- One check over all items, not one assertion per item: "every" means no item breaks the rule, "some" means at least one item passes. Use the library's retrying checks so the list can finish loading.
+- `allowEmpty: false`: first check that the list has at least one item; without that, an empty or broken list passes "every" and "none".
+
+```{{LANG}}
+{{LIST_ASSERT_EXAMPLE}}
+```
+
+### Custom rules (`customRule`)
+
+- The rule is the tester's specification, in words, for the step's element or list. Implement it exactly, as strict as written. `{name}` is the variable of the step whose `saveAs` is `name` (`ruleValues`); never the recorded value.
+- Unclear, or not checkable from the page: never write a weaker check instead. {{NOT_IMPLEMENTED_RULE}} Put the rule text in it, and list the step in the reply.
 
 ## 6. Waits
 
@@ -151,5 +191,6 @@ Skeleton:
 2. Every top-level step is covered by a call, in `stepOrder`, and no step is lost.
 3. Existing classes and methods were reused; new ones are registered.
 4. Locators are scoped by container and frame wherever the JSON has one. Steps with `containerIdentity` pass its values as arguments.
-5. No `••••••••`, no hard-coded secrets, no fixed sleeps.
-6. Reply with: the files changed; a table `stepOrder | actionName | page object | code call`.
+5. Every assertion step has its check. List checks cover all items in one check and fail on an empty list unless `allowEmpty`. Custom rules are implemented as written, or marked as not implemented and listed in the reply.
+6. No `••••••••`, no hard-coded secrets, no fixed sleeps.
+7. Reply with: the files changed; a table `stepOrder | actionName | page object | code call`; the custom rules marked as not implemented, if any.

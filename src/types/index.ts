@@ -118,12 +118,58 @@ export type AssertionType =
   | 'enabled'
   | 'disabled'
   | 'checked'
-  | 'unchecked';
+  | 'unchecked'
+  | 'value_equals'   // the current value of a field (input, textarea, select), not its text
+  | 'value_contains'
+  | 'custom'         // the tester's own rule in words (assertion.customRule), checked on the picked element
+  | 'collection'     // a check over a list of look-alike elements; the details are in assertion.collection
+  | 'page';          // a check on the page itself (URL or title); the details are in assertion.page
+
+/** What a page check reads, and how it compares it with the expected value. */
+export type PageCheckProperty = 'url' | 'title';
+export type PageCheckMatch = 'equals' | 'contains' | 'not_contains';
+
+export interface PageAssertion {
+  property: PageCheckProperty; // url: path + query + hash, without the origin, so it holds on any environment
+  match: PageCheckMatch;
+}
+
+/** How many items of the list must pass: at least one, or every one. "None equals" is "every item does not equal". */
+export type CollectionQuantifier = 'some' | 'every';
+/** What one item must do. Each item is read on its own, so text from two items never joins into one. */
+export type CollectionMatch = 'equals' | 'contains' | 'not_equals' | 'not_contains';
+
+export interface CollectionAssertion {
+  selector: string;       // matches every item of the list, not one element
+  matchedCount?: number;  // items the selector matched while recording (inside the container, if any); undefined = not checked
+  pageCount?: number;     // with a container: items the selector matched on the whole page
+  itemTexts?: string[];   // sample item texts for the recording preview
+  // The built-in rule; both unset when the rule is the tester's own words (assertion.customRule)
+  quantifier?: CollectionQuantifier;
+  match?: CollectionMatch;
+  attribute?: string;     // read this attribute of each item; unset = the item's text, child elements included
+  allowEmpty?: boolean;   // true: a list with no items passes; default: no items fails the check
+}
+
+/** A list the tester picked one item of: the selector of all its items, how many it matched, and their texts. */
+export interface CollectionPick {
+  selector: string;
+  count: number;           // items in scope: inside the container when the list has one
+  itemTexts: string[];
+  pageCount?: number;      // with a container: how many the selector finds on the whole page
+  pickedOutside?: boolean; // with a container: the picked item is not inside it
+}
+
+/** A saved value a custom rule refers to: "{name}" in the rule text stands for the value of step `from`. */
+export interface RuleValue {
+  name: string;
+  from: string; // id of the step that saved the value (see lib/vault.ts)
+}
 
 export interface ExpectedResult {
   description: string;
   assertion?: {
-    element?: {
+    element?: {           // the element checked; for a collection, the item the tester picked as the example
       selector: string;
       textContent?: string;
       accessibleName?: string;
@@ -131,6 +177,12 @@ export interface ExpectedResult {
     type: AssertionType;
     expectedValue?: string;
     expectedValueFrom?: string; // id of the earlier step expectedValue was taken from (see lib/vault.ts)
+    collection?: CollectionAssertion; // set when type is 'collection'
+    page?: PageAssertion;             // set when type is 'page'; the expected value is expectedValue
+    // The tester's own rule, in words: what the generator must check on the element (type 'custom')
+    // or on the list (type 'collection' without quantifier/match). Not a label: the description is the label.
+    customRule?: string;
+    ruleValues?: RuleValue[]; // saved values the rule refers to as "{name}"
   };
 }
 
@@ -153,6 +205,7 @@ export interface ContainerContext {
   containerHtml?: string;  // stripped outerHTML of the container for LLM locator generation
   identity?: ContainerIdentityField[]; // chosen by the tester: which instance this is; several fields = all must match
   identityUnique?: boolean; // whether identity singled the container out on the page while recording; undefined = not checked
+  selector?: string; // CSS of the container on the recorded page, to scope a list's items while recording; not exported
 }
 
 export interface Action {
@@ -236,11 +289,18 @@ export interface RecordingState {
   lastPagePath?: string;
   baseUrl?: string;
   isElementPickerActive: boolean;
+  pickerTarget?: 'element' | 'container';
   pendingContainer?: ContainerContext; // set before an action to pre-assign container
   tabIds?: number[]; // Chrome tab ids in the order the recording first used them; Action.tab is the index + 1
 }
 
 // Messages: Content Script <-> Background
+export interface PickerLocation {
+  pageUrl?: string;
+  pageDomain?: string;
+  within?: string;
+}
+
 export type BackgroundMessage =
   | { type: 'START_RECORDING'; tabId: number }
   | { type: 'START_SINGLE_STEP'; tabId: number }
@@ -255,11 +315,12 @@ export type BackgroundMessage =
   | { type: 'UPDATE_PAGES'; pages: StepPage[] }
   | { type: 'UPDATE_MANUAL_STEPS'; manualSteps: ManualStep[] }
   | { type: 'UPDATE_PRECONDITIONS'; preconditions: Precondition[] }
-  | { type: 'ELEMENT_PICKER_START'; tabId?: number; pageUrl?: string }
+  | ({ type: 'ELEMENT_PICKER_START'; tabId?: number; collection?: boolean } & PickerLocation) // collection: pick one item of a list, inside the container `within`
+  | ({ type: 'CHECK_COLLECTION'; selector: string; shorten?: boolean } & PickerLocation) // what a list selector matches on the page being picked from
   | { type: 'ELEMENT_PICKER_STOP'; tabId?: number }
   | { type: 'PICKER_NAV'; direction: 'up' | 'down'; tabId?: number }
-  | { type: 'ELEMENT_PICKED'; elementInfo: ElementInfo; selectors: Selectors; containerHtml?: string; identityCandidates?: ContainerIdentityCandidate[]; similarContainers?: number }
-  | { type: 'PICK_CANCELLED' }
+  | { type: 'ELEMENT_PICKED'; pickerRequest?: number; elementInfo: ElementInfo; selectors: Selectors; fieldValue?: string; containerHtml?: string; identityCandidates?: ContainerIdentityCandidate[]; similarContainers?: number; collection?: CollectionPick; containerSelector?: string }
+  | { type: 'PICK_CANCELLED'; pickerRequest?: number; error?: string }
   | { type: 'ATTACH_REQUESTS'; actionId: string; requests: TriggeredRequest[] }
   | { type: 'RESET_RECORDING' }
   | { type: 'REMOVE_SUB_ACTION'; parentActionId: string; subActionId: string }
@@ -299,7 +360,10 @@ export type ExportActionKind = 'action' | 'comment' | 'assertion' | 'subgroup';
 
 export type ExportAssertionType =
   | 'visible' | 'hidden' | 'enabled' | 'disabled'
-  | 'checked' | 'unchecked' | 'text_equals' | 'text_contains';
+  | 'checked' | 'unchecked' | 'text_equals' | 'text_contains'
+  | 'value_equals' | 'value_contains'
+  | 'custom'       // customRule says what to check on the element
+  | 'collection';  // stepType ASSERTION_WITH_COLLECTION: see collection
 
 // Leaf step with element info (RECORDED, or CAPTURE: read the element's text into saveAs)
 export interface ExportActionStep {
@@ -344,10 +408,26 @@ export interface ExportCommentStep {
   actionName: string;
 }
 
-// Assertion step with element (ASSERTION_WITH_ELEMENT)
+/** A list assertion: which elements are the items, and the rule they are checked by. */
+export interface ExportCollection {
+  selector: string;          // CSS of every item (not one element); scoped by the container when there is one
+  rule: 'some' | 'every' | 'custom'; // custom: the step's customRule says what to check
+  match?: CollectionMatch;   // for some / every: what one item must do with actionValue
+  attribute?: string;        // read this attribute of each item instead of its text
+  allowEmpty: boolean;       // false: a list with no items fails the assertion
+}
+
+/** A saved value a custom rule names as "{name}": the value of the step with this saveAs. */
+export interface ExportRuleValue {
+  name: string;
+  value: string; // the value while recording
+}
+
+// Assertion step with element (ASSERTION_WITH_ELEMENT), or with a list (ASSERTION_WITH_COLLECTION):
+// for a list the assertElement* fields describe the item the tester picked as the example
 export interface ExportAssertionStep {
   stepOrder: number;
-  stepType: 'ASSERTION_WITH_ELEMENT';
+  stepType: 'ASSERTION_WITH_ELEMENT' | 'ASSERTION_WITH_COLLECTION';
   actionKind: 'assertion';
   actionName: string;
   actionValue: string;
@@ -364,6 +444,9 @@ export interface ExportAssertionStep {
   assertElementTitle: string;
   assertElementAttributes: Record<string, string>;
   assertSelectorContextText: string;
+  customRule?: string;           // the tester's own rule in words: what to check, on this element or list
+  ruleValues?: ExportRuleValue[]; // saved values customRule names as "{name}"
+  collection?: ExportCollection;  // set for ASSERTION_WITH_COLLECTION
   frameUrl?: string; // iframe the element lives in
   frameId?: string;
   frameName?: string;
@@ -387,10 +470,25 @@ export interface ExportCombinedStep {
 }
 
 // SUBGROUP container — holds any leaf step type
+// Assertion on the page itself (ASSERTION_ON_PAGE): its URL or title, compared with actionValue
+export interface ExportPageAssertionStep {
+  stepOrder: number;
+  stepType: 'ASSERTION_ON_PAGE';
+  actionKind: 'assertion';
+  actionName: string;
+  actionValue: string;
+  valueFrom?: string; // actionValue is the value saved by the step with this saveAs
+  expectedResultsDescription: string;
+  pageCheck: PageAssertion;
+  pageQuery?: string;
+  tab?: number; // 2+ = a tab opened during the recording; absent = the starting tab
+}
+
 export type ExportSubgroupChildStep =
   | ExportActionStep
   | ExportCommentStep
-  | ExportAssertionStep;
+  | ExportAssertionStep
+  | ExportPageAssertionStep;
 
 export interface ExportSubgroupStep {
   stepOrder: number;
@@ -405,6 +503,7 @@ export type ExportStep =
   | ExportActionStep
   | ExportCommentStep
   | ExportAssertionStep
+  | ExportPageAssertionStep
   | ExportCombinedStep
   | ExportSubgroupStep;
 

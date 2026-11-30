@@ -46,7 +46,7 @@ export function generateTestCase(recording: ExportRecording): string {
   let trailingStart = allTopLevelSteps.length;
   for (let i = allTopLevelSteps.length - 1; i >= 0; i--) {
     const st = allTopLevelSteps[i].stepType;
-    if (st === 'ASSERTION_WITH_ELEMENT' || st === 'ASSERTION_WITHOUT_ELEMENT') {
+    if (st === 'ASSERTION_WITH_ELEMENT' || st === 'ASSERTION_WITH_COLLECTION' || st === 'ASSERTION_ON_PAGE' || st === 'ASSERTION_WITHOUT_ELEMENT') {
       trailingStart = i;
     } else {
       break;
@@ -57,13 +57,13 @@ export function generateTestCase(recording: ExportRecording): string {
 
   function walkStep(step: ExportStep): void {
     const isAssertion =
-      step.stepType === 'ASSERTION_WITH_ELEMENT' ||
+      (step.stepType === 'ASSERTION_WITH_ELEMENT' || step.stepType === 'ASSERTION_WITH_COLLECTION' || step.stepType === 'ASSERTION_ON_PAGE') ||
       step.stepType === 'ASSERTION_WITHOUT_ELEMENT';
     const isTrailing = flatIndex >= trailingStart;
 
     if (isAssertion && isTrailing) {
       // Trailing assertions go to expected results
-      if (step.stepType === 'ASSERTION_WITH_ELEMENT') {
+      if ((step.stepType === 'ASSERTION_WITH_ELEMENT' || step.stepType === 'ASSERTION_WITH_COLLECTION' || step.stepType === 'ASSERTION_ON_PAGE')) {
         expectedResults.push(step.expectedResultsDescription || step.actionName);
       } else {
         expectedResults.push(step.actionName);
@@ -71,7 +71,7 @@ export function generateTestCase(recording: ExportRecording): string {
     } else if (isAssertion) {
       // Mid-test assertions stay inline with "Verify" prefix
       let text =
-        step.stepType === 'ASSERTION_WITH_ELEMENT'
+        (step.stepType === 'ASSERTION_WITH_ELEMENT' || step.stepType === 'ASSERTION_WITH_COLLECTION' || step.stepType === 'ASSERTION_ON_PAGE')
           ? (step.expectedResultsDescription || step.actionName)
           : step.actionName;
       text = text.replace(/^Assert:\s*/i, 'Verify ');
@@ -86,7 +86,7 @@ export function generateTestCase(recording: ExportRecording): string {
 
   function isManualOrAssertion(step: ExportStep): boolean {
     return step.actionKind === 'comment' ||
-      step.stepType === 'ASSERTION_WITH_ELEMENT' ||
+      (step.stepType === 'ASSERTION_WITH_ELEMENT' || step.stepType === 'ASSERTION_WITH_COLLECTION' || step.stepType === 'ASSERTION_ON_PAGE') ||
       step.stepType === 'ASSERTION_WITHOUT_ELEMENT';
   }
 
