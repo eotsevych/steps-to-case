@@ -87,6 +87,8 @@ Find:
 8. New tabs and windows: `waitForEvent('popup')`, `context.waitForEvent('page')`, `getWindowHandles` + `switchTo().window`, `switchToWindow`, Cypress `invoke('removeAttr', 'target')`, a helper.
 9. Checkboxes, radios and dropdowns: `check()`/`setChecked`, `selectOption`, custom checkbox or select components and their helpers.
 10. Assertion library and style: `expect(locator).toBeVisible()`, `assertThat`, AssertJ, Hamcrest, `should`, soft assertions. Where assertions live: in page objects (`assertX`/`verifyX` methods) or in tests.
+11. Checks over a list of elements: `filter({ hasText })` + `toHaveCount`, `allTextContents()`, `toHaveText([...])`, `everyItem`/`hasItem`, `should('have.length')`, `$$`, a table or list helper. Checks on a field's value: `toHaveValue`, `getAttribute("value")`, `should('have.value')`. Checks on the page: `toHaveURL`, `toHaveTitle`, `getCurrentUrl()`, `cy.url().should(...)`, a URL helper.
+12. How a check that cannot be written yet is marked: `test.fixme`, `test.skip` with a reason, `@Disabled`, `pytest.skip`, `pending`, a `// TODO` that fails the test, or nothing.
 
 ### Subagent C: test anatomy, data, preconditions, running
 
@@ -136,7 +138,7 @@ Every quirk in "Quirks in real recordings" (recording-json.md) needs a rule in t
 
 | Framework | Locator order | Container scoping | Network wait | Assertions |
 |---|---|---|---|---|
-| Playwright (any language) | test id -> `getByRole(role, { name })` -> `getByLabel` -> `getByPlaceholder` -> `getByText` -> CSS from `id`/`name`/stable `data-*` | `container.locator(...)` or `locator.filter({ hasText })` | `waitForResponse` started before the action | web-first `expect(locator)` |
+| Playwright (any language) | test id -> `getByRole(role, { name })` -> `getByLabel` -> `getByPlaceholder` -> `getByText` -> CSS from `id`/`name`/stable `data-*` | `container.locator(...)` or `locator.filter({ hasText })` | `waitForResponse` started before the action | web-first `expect(locator)`; lists: `expect(items.filter({ hasText })).toHaveCount(0)` or `.first()).toBeAttached()` |
 | Cypress | `[data-cy]`/test id -> `cy.contains(tag, text)` -> CSS from `id`/`name` | `cy.get(container).within(...)` | `cy.intercept` + alias + `cy.wait('@alias')` | `should(...)` |
 | Selenium / WebDriver (Java, C#, Python, JS) | `By.cssSelector` with test id -> `By.id` -> `By.name` -> CSS from stable `data-*` -> XPath on text as a last resort | find the container element, then `findElement` inside it | explicit wait for the resulting UI state (no network access by default) | the project's assertion lib (AssertJ, NUnit, pytest `assert`) |
 | WebdriverIO | `$('[data-testid=...]')` -> `$('aria/Name')` -> CSS | `$(container).$(...)` | `waitUntil` on UI state, or mocks if used | `expect-webdriverio` |

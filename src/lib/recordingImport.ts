@@ -2,7 +2,10 @@ import type {
   Action,
   ActionType,
   AssertionType,
+  CollectionAssertion,
+  CollectionMatch,
   ContainerContext,
+  PageAssertion,
   DescriptionCandidate,
   ElementInfo,
   HierarchyOption,
@@ -56,7 +59,39 @@ const assertionTypes = new Set<AssertionType>([
   'disabled',
   'checked',
   'unchecked',
+  'value_equals',
+  'value_contains',
+  'custom',
 ]);
+
+const collectionMatches = new Set<CollectionMatch>(['equals', 'contains', 'not_equals', 'not_contains']);
+
+/** The `pageCheck` of an ASSERTION_ON_PAGE step: URL or title, and how it is compared. */
+function normalizePageCheck(value: unknown): PageAssertion {
+  const check = isRecord(value) ? value : {};
+  const match = stringValue(check.match);
+  return {
+    property: check.property === 'title' ? 'title' : 'url',
+    match: match === 'equals' || match === 'not_contains' ? match : 'contains',
+  };
+}
+
+/** The `collection` of an ASSERTION_WITH_COLLECTION step; a rule this version does not know is kept as a custom one. */
+function normalizeCollection(value: unknown): CollectionAssertion | undefined {
+  if (!isRecord(value) || !stringValue(value.selector)) return undefined;
+  const rule = stringValue(value.rule);
+  const match = stringValue(value.match) as CollectionMatch;
+  const builtIn = (rule === 'some' || rule === 'every') && collectionMatches.has(match);
+  const itemTexts = arrayValue(value.itemTexts).filter((t): t is string => typeof t === 'string');
+  return {
+    selector: stringValue(value.selector),
+    matchedCount: typeof value.matchedCount === 'number' ? value.matchedCount : undefined,
+    pageCount: typeof value.pageCount === 'number' ? value.pageCount : undefined,
+    itemTexts: itemTexts.length ? itemTexts : undefined,
+    ...(builtIn ? { quantifier: rule, match, attribute: stringValue(value.attribute) || undefined } : {}),
+    allowEmpty: value.allowEmpty === true || undefined,
+  };
+}
 
 const hierarchyOptions = new Set<HierarchyOption>(['0', '1', '1+', '2', '2+', '3', '3+']);
 
@@ -455,12 +490,22 @@ function exportStepToAction(value: unknown, index: number, page: PageContext): A
 
   if (isAssertion) {
     action.type = 'assert';
+    const collection = stepType === 'ASSERTION_WITH_COLLECTION' ? normalizeCollection(value.collection) : undefined;
+    const page = stepType === 'ASSERTION_ON_PAGE' ? normalizePageCheck(value.pageCheck) : undefined;
+    const customRule = stringValue(value.customRule) || undefined;
+    const ruleValues = arrayValue(value.ruleValues)
+      .filter(isRecord)
+      .map(r => ({ name: stringValue(r.name), from: stringValue(r.name) })) // from: a name until resolved
+      .filter(r => r.name);
     action.expectedResults = [{
       description: stringValue(value.expectedResultsDescription, actionName.replace(/^Assert:\s*/i, '')),
       assertion: {
-        type: normalizeAssertionType(value.assertElementType),
+        type: collection ? 'collection' : page ? 'page' : normalizeAssertionType(value.assertElementType),
         expectedValue: stringValue(value.actionValue) || undefined,
         expectedValueFrom: stringValue(value.valueFrom) || undefined, // a name until resolved
+        ...(collection ? { collection } : {}),
+        ...(page ? { page } : {}),
+        ...(customRule ? { customRule, ...(ruleValues.length ? { ruleValues } : {}) } : {}),
       },
     }];
   } else if (type === 'capture') {
@@ -619,6 +664,14 @@ export function normalizeImportedRecording(recording: unknown): {
     for (const er of action.expectedResults ?? []) {
       const id = er.assertion?.expectedValueFrom && savedValueIds.get(er.assertion.expectedValueFrom);
       if (id) er.assertion!.expectedValueFrom = id;
+      if (er.assertion?.ruleValues) {
+        // A name no step saves stays in the rule text, without a link
+        const linked = er.assertion.ruleValues.flatMap(r => {
+          const from = savedValueIds.get(r.name);
+          return from ? [{ name: r.name, from }] : [];
+        });
+        er.assertion.ruleValues = linked.length ? linked : undefined;
+      }
     }
   }
 

@@ -1,8 +1,8 @@
 import React, {useCallback, useRef, useState} from 'react';
-import type {Action, ContainerContext, ElementInfo, ExpectedResult, HierarchyOption, ManualStep, ManualSubStep, Precondition, Selectors, StepPage, TestMetadata} from '../types';
+import type {Action, CollectionPick, ContainerContext, ElementInfo, ExpectedResult, HierarchyOption, ManualStep, ManualSubStep, PickerLocation, Precondition, RecordingState, Selectors, StepPage, TestMetadata} from '../types';
 import {StepPageComponent} from './StepPage';
 import {CreatePageModal} from './CreatePageModal';
-import {ExpectedResultModal} from './ExpectedResultModal';
+import {ExpectedResultModal, type PickedElement} from './ExpectedResultModal';
 import {Button} from './components/ui/button';
 import {Input} from './components/ui/input';
 import {Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle} from './components/ui/dialog';
@@ -35,9 +35,11 @@ interface Props {
   debug?: boolean;
   testMetadata?: Partial<TestMetadata>;
   onUpdateMetadata?: (metadata: Partial<TestMetadata>) => void;
-  /** pageUrl: the page the picked element must come from */
-  onPickElement?: (pageUrl?: string) => void;
-  pickedElement?: { elementInfo: ElementInfo; selectors: Selectors } | null;
+  pickerTarget?: RecordingState['pickerTarget'];
+  onCancelPick: () => void;
+  onPickElement?: (location?: PickerLocation, collection?: boolean) => void;
+  onCheckCollection?: (selector: string, shorten?: boolean, location?: PickerLocation) => Promise<CollectionPick | { error: string }>;
+  pickedElement?: PickedElement | null;
   onClearPickedElement?: () => void;
   pendingContainer?: ContainerContext;
   onPickContainerPre?: (pageUrl?: string) => void;
@@ -60,7 +62,7 @@ export function StepOrganizer({
                                 baseUrl,
                                 onFinish, onReset, onBack, debug,
                                 testMetadata, onUpdateMetadata,
-                                onPickElement, pickedElement, onClearPickedElement,
+                                pickerTarget, onCancelPick, onPickElement, onCheckCollection, pickedElement, onClearPickedElement,
                                 pendingContainer, onPickContainerPre, onClearPendingContainer,
                               }: Props) {
   const [showCreatePage, setShowCreatePage] = useState(false);
@@ -101,6 +103,11 @@ export function StepOrganizer({
 
   /** Recorded URL of a page — picking for it must happen on that page. */
   const pageUrlOf = (pageId: string | null) => pages.find(g => g.id === pageId)?.pageContext?.url;
+  /** What a page check on this recorded page starts from: its path and title. */
+  const pageOf = (pageId: string | null) => {
+    const context = pages.find(g => g.id === pageId)?.pageContext;
+    return context ? {url: context.url, title: context.title} : undefined;
+  };
 
   // ── Drag & drop ─────────────────────────────────────────────
 
@@ -376,9 +383,10 @@ export function StepOrganizer({
         primary: {type: 'css', value: '', score: 100},
         alternatives: [],
       },
-      customText: `Assert: ${result.description}`,
+      customText: result.description,
       expectedResults: [result],
-      containerContext: pendingContainer,
+      // A Page check has no element, so no container either
+      containerContext: result.assertion?.element ? pendingContainer : undefined,
     };
     onUpdatePages(pages.map(g =>
       g.id === pageId ? {...g, actions: [...g.actions, newAction]} : g
@@ -497,7 +505,7 @@ export function StepOrganizer({
               ...a,
               expectedResults: a.expectedResults?.map((r, i) => i === idx ? result : r),
               // A re-picked element becomes the assert step's element (the exporter reads it from there)
-              ...(a.type === 'assert' && pickedElement
+              ...(a.type === 'assert' && pickedElement && result.assertion?.element
                 ? { element: pickedElement.elementInfo, selectors: pickedElement.selectors }
                 : {}),
             }
@@ -509,15 +517,17 @@ export function StepOrganizer({
     onClearPickedElement?.();
   }, [editingAssertionActionId, editingAssertionResultIndex, pages, onUpdatePages, onClearPickedElement, pickedElement]);
 
-  const editingAssertionResult = editingAssertionActionId ? (() => {
-    for (const g of pages) {
-      const action = g.actions.find(a => a.id === editingAssertionActionId);
-      if (action?.expectedResults?.[editingAssertionResultIndex] !== undefined) {
-        return action.expectedResults[editingAssertionResultIndex];
-      }
-    }
-    return undefined;
-  })() : undefined;
+  const editedAction = pages.find(g => g.actions.some(a => a.id === editingAssertionActionId))
+    ?.actions.find(a => a.id === editingAssertionActionId);
+  const editedLocation = {
+    pageUrl: editedAction?.page.url,
+    pageDomain: editedAction?.page.domain,
+    within: editedAction?.containerContext?.selector,
+  };
+  const addAssertionLocation = {
+    pageUrl: pageUrlOf(addAssertionPageId),
+    within: pendingContainer?.selector,
+  };
 
   const handleRenameManualSubStep = useCallback((parentActionId: string, manualSubStepId: string, name: string) => {
     if (!onUpdateManualSubSteps) return;
@@ -905,7 +915,7 @@ export function StepOrganizer({
                   <Button variant="ghost" size="icon" onClick={onClearPickedElement} title="Clear element"><X className="w-3 h-3" /></Button>
                 </div>
               ) : (
-                <Button variant="outline" className="w-full" onClick={() => onPickElement(pageUrlOf(addStepPageId))}>Pick Element (optional)</Button>
+                <Button variant="outline" className="w-full" onClick={() => onPickElement({pageUrl: pageUrlOf(addStepPageId)})}>Pick Element (optional)</Button>
               )}
             </div>
           )}
@@ -918,13 +928,18 @@ export function StepOrganizer({
 
       {addAssertionPageId && (
         <ExpectedResultModal
-          onSave={(result) => handleAddAssertionToPage(addAssertionPageId, result, pickedElement)}
+          pickerTarget={pickerTarget}
+          onCancelPick={onCancelPick}
+          // A Page check has no element, even when one was picked before switching to Page
+          onSave={(result) => handleAddAssertionToPage(addAssertionPageId, result, result.assertion?.element ? pickedElement : null)}
+          currentPage={pageOf(addAssertionPageId)}
           onCancel={() => {
             setAddAssertionPageId(null);
             onClearPickedElement?.();
             onClearPendingContainer?.();
           }}
-          onPickElement={() => onPickElement?.(pageUrlOf(addAssertionPageId))}
+          onPickElement={(target) => onPickElement?.(addAssertionLocation, target === 'collection')}
+          onCheckCollection={onCheckCollection && ((selector, shorten) => onCheckCollection(selector, shorten, addAssertionLocation))}
           pickedElement={pickedElement}
           pendingContainer={pendingContainer}
           onPickContainer={() => onPickContainerPre?.(pageUrlOf(addAssertionPageId))}
@@ -936,17 +951,20 @@ export function StepOrganizer({
 
       {editingAssertionActionId && (
         <ExpectedResultModal
+          pickerTarget={pickerTarget}
+          onCancelPick={onCancelPick}
           title="Edit Assertion"
-          initialResult={editingAssertionResult}
+          initialResult={editedAction?.expectedResults?.[editingAssertionResultIndex]}
+          currentPage={editedAction?.page}
+          pendingContainer={editedAction?.containerContext}
           onSave={handleUpdateAssertion}
           onCancel={() => {
             setEditingAssertionActionId(null);
             setEditingAssertionResultIndex(0);
             onClearPickedElement?.();
           }}
-          onPickElement={() => onPickElement?.(
-            pageUrlOf(pages.find(g => g.actions.some(a => a.id === editingAssertionActionId))?.id ?? null),
-          )}
+          onPickElement={(target) => onPickElement?.(editedLocation, target === 'collection')}
+          onCheckCollection={onCheckCollection && ((selector, shorten) => onCheckCollection(selector, shorten, editedLocation))}
           pickedElement={pickedElement}
           vault={buildVault(pageActions(pages), editingAssertionActionId)}
         />

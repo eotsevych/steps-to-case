@@ -1,4 +1,5 @@
 import type {
+  CollectionAssertion,
   ContainerContext,
   Action,
   ExpectedResult,
@@ -10,9 +11,12 @@ import type {
   ExportAssertionStep,
   ExportAssertionType,
   ExportCommentStep,
+  ExportCollection,
   ExportCombinedStep,
   ExportPage,
+  ExportPageAssertionStep,
   ExportRecording,
+  ExportRuleValue,
   ExportStep,
   ExportSingleStep,
   ExportSubgroupChildStep,
@@ -195,6 +199,36 @@ function mapActionToStep(
 
 // ── Map an assert Action to ExportAssertionStep ─────────────
 
+type Assertion = NonNullable<ExpectedResult['assertion']>;
+
+/** The custom rule with each "{name}" renamed to the saveAs of its step, which may have been renamed since. */
+function customRuleFields(assertion: Assertion | undefined): Pick<ExportAssertionStep, 'customRule' | 'ruleValues'> {
+  if (!assertion?.customRule) return {};
+  const replacements = new Map<string, string>();
+  const values: ExportRuleValue[] = [];
+  for (const ref of assertion.ruleValues ?? []) {
+    const source = linkedValues.get(ref.from);
+    if (!source) continue; // the step is gone: "{name}" stays as the tester wrote it
+    replacements.set(`{${ref.name}}`, `{${source.name}}`);
+    if (!values.some(v => v.name === source.name)) values.push({ name: source.name, value: source.value });
+  }
+  if (!replacements.size) return { customRule: assertion.customRule };
+  const tokens = [...replacements.keys()].map(token => token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  const rule = assertion.customRule.replace(new RegExp(tokens.join('|'), 'g'), token => replacements.get(token) ?? token);
+  return { customRule: rule, ...(values.length ? { ruleValues: values } : {}) };
+}
+
+function exportCollection(c: CollectionAssertion, custom: boolean): ExportCollection {
+  const builtIn = !custom && c.quantifier && c.match;
+  return {
+    selector: c.selector,
+    rule: builtIn ? c.quantifier! : 'custom',
+    ...(builtIn ? { match: c.match } : {}),
+    ...(builtIn && c.attribute ? { attribute: c.attribute } : {}),
+    allowEmpty: !!c.allowEmpty,
+  };
+}
+
 function mapAssertToStep(
   action: Action,
   stepOrder: number,
@@ -202,9 +236,10 @@ function mapAssertToStep(
 ): ExportAssertionStep {
   // A linked value follows its source step, so editing that step's value updates the assertion
   const source = er?.assertion?.expectedValueFrom ? linkedValues.get(er.assertion.expectedValueFrom) : undefined;
+  const collection = er?.assertion?.type === 'collection' ? er.assertion.collection : undefined;
   const step: ExportAssertionStep = {
     stepOrder,
-    stepType: 'ASSERTION_WITH_ELEMENT',
+    stepType: collection ? 'ASSERTION_WITH_COLLECTION' : 'ASSERTION_WITH_ELEMENT',
     actionKind: 'assertion',
     actionName: `Assert: ${er?.description ?? action.element.accessibleName ?? action.element.textContent ?? ''}`,
     actionValue: source?.value ?? er?.assertion?.expectedValue ?? '',
@@ -221,6 +256,8 @@ function mapAssertToStep(
     assertElementTitle: action.element.title ?? '',
     assertElementAttributes: action.element.attributes ?? {},
     assertSelectorContextText: action.selectors?.contextText ?? '',
+    ...customRuleFields(er?.assertion),
+    ...(collection ? { collection: exportCollection(collection, !!er?.assertion?.customRule) } : {}),
     ...stepContext(action),
   };
 
@@ -229,6 +266,26 @@ function mapAssertToStep(
   if (action.componentTag) step.componentTag = action.componentTag;
 
   return step;
+}
+
+// ── Map a page check (URL / title) to ExportPageAssertionStep ──
+
+function mapPageAssertToStep(action: Action, stepOrder: number, er: ExpectedResult): ExportPageAssertionStep {
+  const assertion = er.assertion!;
+  const source = assertion.expectedValueFrom ? linkedValues.get(assertion.expectedValueFrom) : undefined;
+  const { pageQuery, tab } = stepContext(action);
+  return {
+    stepOrder,
+    stepType: 'ASSERTION_ON_PAGE',
+    actionKind: 'assertion',
+    actionName: `Assert: ${er.description}`,
+    actionValue: source?.value ?? assertion.expectedValue ?? '',
+    ...(source ? { valueFrom: source.name } : {}),
+    expectedResultsDescription: er.description,
+    pageCheck: { property: assertion.page?.property ?? 'url', match: assertion.page?.match ?? 'contains' },
+    ...(pageQuery ? { pageQuery } : {}),
+    ...(tab ? { tab } : {}),
+  };
 }
 
 // ── Determine if an action is ASSERTION_WITHOUT_ELEMENT ─────
@@ -293,7 +350,10 @@ function mapLeafSteps(
   nextOrder: () => number,
 ): ExportSubgroupChildStep[] {
   if (action.type === 'assert') {
-    if (!isAssertWithoutElement(action)) return [mapAssertToStep(action, nextOrder())];
+    const er = action.expectedResults?.[0];
+    if (er?.assertion?.type === 'page') return [mapPageAssertToStep(action, nextOrder(), er)];
+    // An expected result without a check (older recordings) stays one, even when the step holds an element
+    if (!isAssertWithoutElement(action) && (!er || er.assertion)) return [mapAssertToStep(action, nextOrder())];
     return [{
       stepOrder: nextOrder(),
       stepType: 'ASSERTION_WITHOUT_ELEMENT',
@@ -411,6 +471,7 @@ export function buildExportRecording(
   const named = new Set([
     ...all.filter(a => a.type === 'capture').map(a => a.id),
     ...all.flatMap(a => (a.expectedResults ?? []).map(er => er.assertion?.expectedValueFrom)),
+    ...all.flatMap(a => (a.expectedResults ?? []).flatMap(er => (er.assertion?.ruleValues ?? []).map(r => r.from))),
   ]);
   linkedValues = new Map(buildVault(steps).filter(e => named.has(e.actionId)).map(e => [e.actionId, e]));
   try {
@@ -523,8 +584,12 @@ function mapActionToSingleStep(
 
   if (action.type === 'assert') {
     actionKind = 'assertion';
-    if (hasElement) {
-      stepType = 'ASSERTION_WITH_ELEMENT';
+    const assertion = action.expectedResults?.[0]?.assertion;
+    if (assertion?.type === 'page') {
+      stepType = 'ASSERTION_ON_PAGE';
+      actionName = `Assert: ${action.expectedResults?.[0]?.description ?? ''}`;
+    } else if (hasElement && assertion) {
+      stepType = action.expectedResults?.[0]?.assertion?.type === 'collection' ? 'ASSERTION_WITH_COLLECTION' : 'ASSERTION_WITH_ELEMENT';
       actionName = `Assert: ${action.expectedResults?.[0]?.description ?? action.element.accessibleName ?? action.element.textContent ?? ''}`;
     } else {
       stepType = 'ASSERTION_WITHOUT_ELEMENT';

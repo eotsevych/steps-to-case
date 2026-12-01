@@ -33,7 +33,7 @@ Rules:
 
 - **Order.** Top-level `stepOrder` is global across all pages. A page visited twice (same domain + path) is listed once with all its steps together. Run the steps sorted by `stepOrder`, never page by page.
 - **Empty values are removed.** Empty strings and empty objects are dropped from the file. A missing field means "empty". Never fail on a missing field.
-- **No selectors.** The file has no CSS/XPath selector. Build locators from the element fields below.
+- **No selectors.** The file has no CSS/XPath selector for an element. Build locators from the element fields below. The one exception is `collection.selector` of a list assertion (see "Assertions").
 - **Passwords are masked.** A value of `••••••••` is a password. Never type it literally. Use the project's secret source.
 - **Other domains.** A page on another domain (an SSO login, for example) still shows only its path in `pageUrl`. `triggeredNavigationUrl` on the step before it shows where the flow went.
 
@@ -46,7 +46,9 @@ Every step has `stepOrder`, `stepType`, `actionKind`, `actionName`.
 | `RECORDED` | `action` | A real user action | `element*` |
 | `CAPTURE` | `action` | Read the element's text and keep it under the name in `saveAs` (StepsToCase 1.1.0+) | `element*` |
 | `ASSERTION_WITH_ELEMENT` | `assertion` | Expected result about an element | `assertElement*` |
-| `ASSERTION_WITHOUT_ELEMENT` | `assertion` | Expected result in words only (`actionName`) | none |
+| `ASSERTION_WITH_COLLECTION` | `assertion` | Expected result about a list of look-alike elements (StepsToCase 1.2.0+) | `collection`, and `assertElement*` of the example item |
+| `ASSERTION_ON_PAGE` | `assertion` | Expected result about the page itself: its URL or title (StepsToCase 1.2.0+) | none; see `pageCheck` |
+| `ASSERTION_WITHOUT_ELEMENT` | `assertion` | Expected result in words only (`actionName`), from recordings made before StepsToCase 1.2.0. Newer recordings put a check a person does in a `MANUAL` step | none |
 | `MANUAL` | `action` | A step a person wrote by hand. `actionName` is the whole instruction | none |
 | `MANUAL_WITHOUT_ELEMENT` | `comment` | A label inside `COMBINED` / `SUBGROUP`. It names the sub-steps after it | none |
 | `COMBINED` | `action` | One step made of several sub-actions in `steps` | in children |
@@ -55,13 +57,15 @@ Every step has `stepOrder`, `stepType`, `actionKind`, `actionName`.
 Nesting:
 
 - `COMBINED.steps` holds only `RECORDED` steps and comment labels. Its assertions come right **after** it as top-level steps.
-- `SUBGROUP.steps` can hold `RECORDED`, `MANUAL`, comment labels and both assertion types. A combined step inside a subgroup is flattened: one comment label, then its sub-actions.
+- `SUBGROUP.steps` can hold `RECORDED`, `MANUAL`, comment labels and all assertion types. A combined step inside a subgroup is flattened: one comment label, then its sub-actions.
 - `stepOrder` inside `COMBINED` / `SUBGROUP` restarts at 1.
 - Expected results attached to an action are exported as `ASSERTION_WITH_ELEMENT` steps right after it. Their element is usually the same element as the action.
 
-## The action verb is NOT a field
+## The action verb
 
-`actionKind` is only `action` / `assertion` / `comment` / `subgroup`. Get the verb for a `RECORDED` step like this:
+`actionKind` is only `action` / `assertion` / `comment` / `subgroup`. The verb of a `RECORDED` or `CAPTURE` step is in `actionType` (StepsToCase 1.1.0+): `click`, `dblclick`, `fill`, `press`, `select`, `check`, `uncheck`, `navigate`, `capture`, or `step` (a step a person wrote by hand and attached to an element: follow `actionName`). **When `actionType` is present it wins** over `actionName`: a double-click renamed "Open the order" is still `dblclick`.
+
+Recordings from older versions have no `actionType`. Then get the verb like this:
 
 1. From the default `actionName` patterns:
 
@@ -100,16 +104,112 @@ Assertion steps have the same fields with the `assertElement` prefix (`assertEle
 | `pageQuery` | Query string of the page the step ran on, for example `?filename=tryhtml_select` (StepsToCase 1.1.0+). Secret-looking values are masked as `••••••••` |
 | `tab` | The browser tab the step ran in: `2` = the first tab opened during the recording, `3` = the next. Absent = the starting tab (StepsToCase 1.1.0+) |
 | `containerTag` / `containerLabel` / `containerHtml` | The container the user picked for a repeated element (row, card, dialog). `containerHtml` is stripped HTML: no scripts, styles or SVG, attributes cut at 100 characters, at most 2000 characters |
+| `containerIdentity` / `containerIdentityUnique` | Which of the similar containers this is, chosen by the tester (StepsToCase 1.1.0+). See "Container identity" below |
 | `componentTag` | Shared component (`header`, `nav`, ...) from the user's component recognition rules |
+
+## Container identity (`containerIdentity`, StepsToCase 1.1.0+)
+
+Two product cards both have a Buy button. `containerLabel` is the name of the kind of container (`Product card`); `containerIdentity` says which one the tester meant:
+
+```json
+"containerLabel": "Product card",
+"containerIdentity": [{ "source": "h3", "value": "Item 1" }, { "source": "@data-size", "value": "L" }],
+"containerIdentityUnique": true
+```
+
+- Each item is one fact about the container. `source` says where the value is: `text` is the container's own text, `@name` is an attribute of the container, anything else is CSS of an element **inside** the container whose text is the value (`h3`, `span.name`, `[data-testid="title"]`). The CSS is a hint from the recorded page, not a stable locator: prefer a stable attribute of that element from `containerHtml`.
+- Several items: the container matches all of them (name and size).
+- `value` is test data, not part of the locator's name. The same `containerLabel` with other values is the same component with another argument.
+- `containerIdentityUnique`: `true` means the values matched only this container on the page while recording; `false` means other containers matched too; missing means it was not checked (nothing to compare with). It says nothing about the page tomorrow.
+- No `containerIdentity`: the tester chose none (a dialog, a header) or the recording is older. Find the container from `containerLabel` and `containerHtml` as before. Whatever you infer yourself is your guess: do not describe it as the tester's choice.
+- The step's default `actionName` ends with ` in "<containerLabel> (<values>)"`.
 
 ## Saved values (`saveAs` / `valueFrom`, StepsToCase 1.1.0+)
 
 - `saveAs` on a `CAPTURE` step: read the element's text **at run time** and keep it under this name. `actionValue` is only the text seen while recording (`Booking #4821`); never hard-code it.
 - `saveAs` on a `RECORDED` fill or select: this input value is used again later. Keep it in one variable or test data field and type it from there.
-- `valueFrom` on an `ASSERTION_WITH_ELEMENT`: the expected text is the value saved under that `saveAs` name. Assert against the variable, not the literal `actionValue` (which is a copy of the recorded value).
-- Names are human labels (`Booking ID`, `Title 2`). Turn them into identifiers in the repo's casing. A `valueFrom` always refers to a `saveAs` earlier in `stepOrder`.
+- `valueFrom` on an assertion: the expected text is the value saved under that `saveAs` name. Assert against the variable, not the literal `actionValue` (which is a copy of the recorded value).
+- `ruleValues` on an assertion with a `customRule`: each `{name}` in the rule is the value saved under that `saveAs` name (see "Custom rules").
+- Names are human labels (`Booking ID`, `Title 2`). Turn them into identifiers in the repo's casing. A `valueFrom` or `ruleValues` name always refers to a `saveAs` earlier in `stepOrder`.
 
-Assertion fields: `assertElementType` is one of `visible`, `hidden`, `enabled`, `disabled`, `checked`, `unchecked`, `text_equals`, `text_contains`. For text assertions the expected text is `actionValue`. `expectedResultsDescription` is the human description.
+## Assertions
+
+`expectedResultsDescription` is the tester's description of the check. Use it as the assertion message where the assertion library takes one.
+
+### One element (`ASSERTION_WITH_ELEMENT`)
+
+| `assertElementType` | Check | Expected value |
+|---|---|---|
+| `visible` / `hidden` | The element is shown / not shown (or absent) | |
+| `enabled` / `disabled` | The control can / cannot be used | |
+| `checked` / `unchecked` | The checkbox or radio is / is not checked | |
+| `text_equals` / `text_contains` | The element's visible text, child elements included, whitespace collapsed | `actionValue` |
+| `value_equals` / `value_contains` | The **current value** of a form field (`input`, `textarea`, `select`), not its text (StepsToCase 1.2.0+) | `actionValue` |
+| `custom` | What `customRule` says, on this element (StepsToCase 1.2.0+) | see "Custom rules" |
+
+### The page (`ASSERTION_ON_PAGE`, StepsToCase 1.2.0+)
+
+```json
+{ "stepType": "ASSERTION_ON_PAGE", "actionValue": "/booking/4821", "valueFrom": "Booking ID",
+  "expectedResultsDescription": "The booking page opens", "pageCheck": { "property": "url", "match": "contains" } }
+```
+
+- `pageCheck.property`: `url` or `title`. A URL value is the path, query and hash (`/booking/4821?step=2`) **without the origin**, so the check holds on every environment: compare it with the page URL minus its origin, never with a full URL.
+- `pageCheck.match`: `equals` (the whole path + query + hash, or the whole title), `contains`, or `not_contains`. Recorded URLs are often only the path, so `contains` is the usual choice.
+- `actionValue` is the expected value; with `valueFrom` it is the saved value's variable (`/booking/{id}` style checks: the URL contains the saved booking ID).
+- The check is about the tab the step ran in (`tab`), after the step before it.
+
+### A list (`ASSERTION_WITH_COLLECTION`, StepsToCase 1.2.0+)
+
+The tester picked one item of a list (a search result title, a price in every cart row, a table column) and set a rule for all of them:
+
+```json
+{
+  "stepType": "ASSERTION_WITH_COLLECTION",
+  "assertElementType": "collection",
+  "expectedResultsDescription": "No result shows the deleted document",
+  "actionValue": "Doc 1795200196740",
+  "valueFrom": "Deleted title",
+  "assertElementTag": "a",
+  "assertElementInnerText": "Process for Block Document 1",
+  "collection": {
+    "selector": "#results > a.hit[href^=\"/hb/hb-block-product/\"]",
+    "rule": "every",
+    "match": "not_contains",
+    "allowEmpty": false
+  }
+}
+```
+
+- **Items.** The items are the elements that match `collection.selector`, CSS from the page root. It is the one selector in the file: it comes from the recorded page, so prefer an equivalent from stable attributes (a test id, a role, a semantic class) when the page object or the example item's `assertElementAttributes` show one, but keep its meaning: the same items, no more and no fewer. The `assertElement*` fields describe the item the tester picked as the example.
+- **Read each item on its own.** An item's text is its whole visible text, child elements included (`Process for <em>Block</em>` is one text), whitespace collapsed. Never check the text of the whole list at once: the end of one item and the start of the next can join into a false match.
+- **`rule` and `match`** (`actionValue` is the expected value, or the variable from `valueFrom`):
+
+  | rule | match | Passes when |
+  |---|---|---|
+  | `some` | `equals` / `contains` | at least one item's text equals / contains the value |
+  | `some` | `not_equals` / `not_contains` | at least one item's text does not equal / does not contain the value |
+  | `every` | `equals` / `contains` | every item's text equals / contains the value |
+  | `every` | `not_equals` / `not_contains` | no item's text equals / contains the value ("the deleted item is not in the results") |
+  | `custom` | (none) | what `customRule` says, on these items (see "Custom rules") |
+
+  "Every item does not contain X" is the same as "no item contains X". Write it as one check over all items (filter the items that break the rule, expect none), not a loop of one assertion per item, so it can retry while the list loads.
+- **`attribute`**: read this attribute of each item instead of its text (`href`, `data-status`). For `class`, compare whole class names (`active` does not match `inactive`).
+- **`allowEmpty`**: `false` means the check fails when the list has no items, so first expect at least one item: an empty list, a list that has not loaded, or a selector that no longer matches would otherwise pass "every" and "none" checks without checking anything. `true` means an empty list passes.
+- **A container** (`containerLabel`, `containerHtml`, `containerIdentity` on the step): only the items **inside** that container are the list. `collection.selector` is then written for inside the container (`h3.name`) and can match more on the whole page. Find the container first (see "Container identity"), then the items inside it. Without a container the selector is from the page root.
+
+### Custom rules (`customRule`, StepsToCase 1.2.0+)
+
+`customRule` is the tester's own rule, in words ("Describe in words…" in the extension): what to check on the element (`assertElementType: custom`) or on the list (`collection.rule: custom`) the step points to. It says **what** to check; the step's element or list says **where**. It is the specification, not a label.
+
+```json
+"customRule": "Items are sorted by price from lowest to highest, and none is {Deleted title}",
+"ruleValues": [{ "name": "Deleted title", "value": "Doc 1795200196740" }]
+```
+
+- `{name}` in the rule is the value saved under that `saveAs` (`ruleValues` lists them, with the value seen while recording). Use the variable, never the recorded value.
+- Implement the rule exactly as written, as strict as it says. Use the assertion library's retrying checks where it has them. For a list, read each item on its own, as above. Use the format the rule calls for when parsing currency or dates.
+- If the rule is unclear, or cannot be checked from the page, do **not** replace it with a weaker check (a "visible" check instead of "sorted"). Generate the step, mark it as not implemented in the project's way with the rule text, and list it in the reply.
 
 ## Quirks in real recordings
 

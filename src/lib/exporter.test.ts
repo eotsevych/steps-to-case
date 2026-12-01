@@ -267,3 +267,165 @@ describe('where a step ran', () => {
     expect(again.pages[0].steps[0]).toMatchObject({ frameId: 'iframeResult', frameName: 'result', tab: 2, pageQuery: '?filename=demo&code=••••••••' });
   });
 });
+
+describe('list and custom assertions', () => {
+  // The capture was renamed after the rule named it: the export follows the step, not the old name
+  const capture = action('cap', 'app.test', { type: 'capture', actionData: { value: 'Doc 1795200196740', captureName: 'Deleted title' } });
+  const titles = { selector: '#results > div.result > a:nth-of-type(1)', matchedCount: 27, itemTexts: ['Process for Block Document', 'Other'] };
+  const assert = (id: string, assertion: NonNullable<Action['expectedResults']>[number]['assertion']) => action(id, 'app.test', {
+    type: 'assert',
+    element: { tagName: 'a', textContent: 'Process for Block Document', accessibleName: '', innerText: 'Process for Block Document', attributes: { href: '/hb/335061' } },
+    expectedResults: [{ description: id, assertion }],
+  });
+  const recording = () => buildExportRecording(state([page('p', '/', [
+    capture,
+    assert('none', {
+      type: 'collection', expectedValue: 'Doc 1795200196740', expectedValueFrom: 'cap',
+      collection: { ...titles, quantifier: 'every', match: 'not_contains' },
+    }),
+    assert('sorted', {
+      type: 'collection', customRule: 'Sorted A to Z, and none is {Old name}', ruleValues: [{ name: 'Old name', from: 'cap' }],
+      collection: { ...titles, quantifier: 'some', match: 'equals', allowEmpty: true }, // a custom rule drops the built-in one
+    }),
+    assert('date', { type: 'custom', customRule: 'Shows a date as DD.MM.YYYY' }),
+    assert('field', { type: 'value_equals', expectedValue: 'demo' }),
+  ], 0)]));
+
+  it('exports a built-in list rule as ASSERTION_WITH_COLLECTION, with its saved value', () => {
+    const [, none] = recording().pages[0].steps as unknown as Array<Record<string, unknown>>;
+    expect(none).toMatchObject({
+      stepType: 'ASSERTION_WITH_COLLECTION', assertElementType: 'collection', actionValue: 'Doc 1795200196740', valueFrom: 'Deleted title',
+      assertElementTag: 'a',
+      collection: { selector: titles.selector, rule: 'every', match: 'not_contains', allowEmpty: false },
+    });
+  });
+
+  it('exports a custom rule with the current names of the values it uses, on a list or an element', () => {
+    const [cap, , sorted, date, field] = recording().pages[0].steps as unknown as Array<Record<string, unknown>>;
+    expect(cap.saveAs).toBe('Deleted title');
+    expect(sorted).toMatchObject({
+      stepType: 'ASSERTION_WITH_COLLECTION',
+      customRule: 'Sorted A to Z, and none is {Deleted title}',
+      ruleValues: [{ name: 'Deleted title', value: 'Doc 1795200196740' }],
+      collection: { rule: 'custom', allowEmpty: true },
+    });
+    expect((sorted.collection as Record<string, unknown>).match).toBeUndefined();
+    expect(date).toMatchObject({ stepType: 'ASSERTION_WITH_ELEMENT', assertElementType: 'custom', customRule: 'Shows a date as DD.MM.YYYY' });
+    expect(field).toMatchObject({ assertElementType: 'value_equals', actionValue: 'demo' });
+  });
+
+  it('renumbers each original rule token once when a capture with the same name is inserted', () => {
+    const price = (id: string, value: string) => action(id, 'app.test', {
+      type: 'capture', actionData: { value, captureName: 'Price' },
+    });
+    const rule = assert('compare', {
+      type: 'custom',
+      customRule: '{Price} is less than {Price 2} (compare {Price} again)',
+      ruleValues: [{ name: 'Price', from: 'first' }, { name: 'Price 2', from: 'second' }],
+    });
+    const steps = buildExportRecording(state([page('p', '/', [
+      price('inserted', '5'), price('first', '10'), price('second', '20'), rule,
+    ], 0)])).pages[0].steps;
+
+    expect(steps[steps.length - 1]).toMatchObject({
+      customRule: '{Price 2} is less than {Price 3} (compare {Price 2} again)',
+      ruleValues: [{ name: 'Price 2', value: '10' }, { name: 'Price 3', value: '20' }],
+    });
+  });
+
+  it('survives a JSON round trip, and lists the assertions in the test case text', () => {
+    const original = recording();
+    const imported = normalizeImportedRecording(JSON.parse(exportToJson(original)));
+    expect(buildExportRecording(state(imported.pages))).toEqual(original);
+    expect(generateTestCase(original)).toContain('none');
+  });
+});
+
+describe('page checks, and checks without a target', () => {
+  const capture = action('cap', 'app.test', { type: 'capture', actionData: { value: '4821', captureName: 'Booking ID' } });
+  const check = (id: string, result: NonNullable<Action['expectedResults']>[number], element?: Action['element']) => action(id, 'app.test', {
+    type: 'assert',
+    element: element ?? { tagName: '', textContent: '', accessibleName: '', innerText: '', attributes: {} },
+    selectors: { primary: { type: 'css', value: element ? '#old' : '', score: 1 }, alternatives: [] },
+    expectedResults: [result],
+  });
+  const recording = () => buildExportRecording(state([page('p', '/', [
+    capture,
+    check('url', { description: 'Booking page opens', assertion: { type: 'page', page: { property: 'url', match: 'contains' }, expectedValue: '4821', expectedValueFrom: 'cap' } }),
+    check('title', { description: 'Title says Orders', assertion: { type: 'page', page: { property: 'title', match: 'equals' }, expectedValue: 'Orders | Shop' } }),
+    // From an older recording: words only, while the step still holds an element
+    check('manual', { description: 'The PDF looks right' }, { tagName: 'h1', textContent: 'Old', accessibleName: 'Old', innerText: 'Old', attributes: {} }),
+  ], 0)]));
+
+  it('exports URL and title checks as ASSERTION_ON_PAGE, with the saved value', () => {
+    const [, url, title] = recording().pages[0].steps as unknown as Array<Record<string, unknown>>;
+    expect(url).toEqual({
+      stepOrder: 2, stepType: 'ASSERTION_ON_PAGE', actionKind: 'assertion', actionName: 'Assert: Booking page opens',
+      actionValue: '4821', valueFrom: 'Booking ID', expectedResultsDescription: 'Booking page opens',
+      pageCheck: { property: 'url', match: 'contains' },
+    });
+    expect(title).toMatchObject({ stepType: 'ASSERTION_ON_PAGE', actionValue: 'Orders | Shop', pageCheck: { property: 'title', match: 'equals' } });
+  });
+
+  it('exports a words-only check from an older recording without an element, even when the step still has one', () => {
+    const manual = recording().pages[0].steps[3] as unknown as Record<string, unknown>;
+    expect(manual).toEqual({ stepOrder: 4, stepType: 'ASSERTION_WITHOUT_ELEMENT', actionKind: 'assertion', actionName: 'Assert: The PDF looks right' });
+  });
+
+  it('survives a JSON round trip, and the page checks are expected results in the test case text', () => {
+    const original = recording();
+    const imported = normalizeImportedRecording(JSON.parse(exportToJson(original)));
+    expect(buildExportRecording(state(imported.pages)).pages[0].steps.slice(0, 3)).toEqual(original.pages[0].steps.slice(0, 3));
+    expect(generateTestCase(original)).toContain('Booking page opens');
+  });
+});
+
+describe('every assertion type in the JSON', () => {
+  type Result = NonNullable<Action['expectedResults']>[number];
+  const item = { tagName: 'a', textContent: 'Item 1', accessibleName: 'Item 1', innerText: 'Item 1', attributes: { href: '/i/1' } };
+  const none = { tagName: '', textContent: '', accessibleName: '', innerText: '', attributes: {} };
+  const list = { selector: 'a.item', matchedCount: 3, itemTexts: ['Item 1', 'Item 2', 'Item 3'] };
+  const searchBox = { containerTag: 'section', containerLabel: 'Search results', selector: '#results' };
+  const cases: Array<[string, Result, Record<string, unknown>, Partial<Action>?]> = [
+    ...(['visible', 'hidden', 'enabled', 'disabled', 'checked', 'unchecked'] as const).map(type =>
+      [type, { description: type, assertion: { type } }, { stepType: 'ASSERTION_WITH_ELEMENT', assertElementType: type, actionValue: '' }] as [string, Result, Record<string, unknown>]),
+    ...(['text_equals', 'text_contains', 'value_equals', 'value_contains'] as const).map(type =>
+      [type, { description: type, assertion: { type, expectedValue: 'v' } }, { stepType: 'ASSERTION_WITH_ELEMENT', assertElementType: type, actionValue: 'v' }] as [string, Result, Record<string, unknown>]),
+    ['element custom', { description: 'date', assertion: { type: 'custom', customRule: 'Shows a date as DD.MM.YYYY' } },
+      { stepType: 'ASSERTION_WITH_ELEMENT', assertElementType: 'custom', customRule: 'Shows a date as DD.MM.YYYY' }],
+    ...(['some', 'every'] as const).flatMap(quantifier => (['equals', 'contains', 'not_equals', 'not_contains'] as const).map(match =>
+      [`list ${quantifier} ${match}`, { description: 'list', assertion: { type: 'collection', expectedValue: 'v', collection: { ...list, quantifier, match } } },
+        { stepType: 'ASSERTION_WITH_COLLECTION', assertElementType: 'collection', actionValue: 'v', collection: { selector: list.selector, rule: quantifier, match, allowEmpty: false } }] as [string, Result, Record<string, unknown>])),
+    ['list attribute, empty allowed', { description: 'links', assertion: { type: 'collection', expectedValue: '/i/', collection: { ...list, quantifier: 'every', match: 'contains', attribute: 'href', allowEmpty: true } } },
+      { collection: { selector: list.selector, rule: 'every', match: 'contains', attribute: 'href', allowEmpty: true } }],
+    ['list in a container', { description: 'scoped', assertion: { type: 'collection', expectedValue: 'v', collection: { ...list, pageCount: 9, quantifier: 'some', match: 'equals' } } },
+      { containerLabel: 'Search results', collection: { selector: list.selector, rule: 'some', match: 'equals', allowEmpty: false } },
+      { containerContext: searchBox }],
+    ['list custom', { description: 'sorted', assertion: { type: 'collection', customRule: 'Sorted A to Z', collection: list } },
+      { stepType: 'ASSERTION_WITH_COLLECTION', customRule: 'Sorted A to Z', collection: { selector: list.selector, rule: 'custom', allowEmpty: false } }],
+    ...(['url', 'title'] as const).flatMap(property => (['equals', 'contains', 'not_contains'] as const).map(match =>
+      [`page ${property} ${match}`, { description: 'page', assertion: { type: 'page', page: { property, match }, expectedValue: '/orders' } },
+        { stepType: 'ASSERTION_ON_PAGE', actionValue: '/orders', pageCheck: { property, match } }] as [string, Result, Record<string, unknown>])),
+    ['words only (older recordings)', { description: 'The PDF looks right' }, { stepType: 'ASSERTION_WITHOUT_ELEMENT', actionName: 'Assert: The PDF looks right' }],
+  ];
+  const elementless = (r: Result) => !r.assertion || r.assertion.type === 'page';
+  const recording = () => buildExportRecording(state([page('p', '/', cases.map(([id, result, , extra]) => action(id.replace(/\W+/g, '-'), 'app.test', {
+    type: 'assert',
+    element: elementless(result) ? none : item,
+    selectors: { primary: { type: 'css', value: elementless(result) ? '' : 'a.item', score: 1 }, alternatives: [] },
+    expectedResults: [result],
+    ...extra,
+  })), 0)]));
+
+  it.each(cases.map(([name, , expected], i) => [name, i, expected] as const))('%s', (_name, i, expected) => {
+    expect(recording().pages[0].steps[i]).toMatchObject(expected);
+  });
+
+  it('round-trips every assertion type and omits recording preview data', () => {
+    const original = recording();
+    const json = exportToJson(original);
+    expect(json).not.toContain('#results');
+    expect(json).not.toMatch(/"matchedCount"|"pageCount"|"itemTexts"/);
+    expect(buildExportRecording(state(normalizeImportedRecording(JSON.parse(json)).pages))).toEqual(original);
+  });
+});
