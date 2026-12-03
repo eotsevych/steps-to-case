@@ -81,7 +81,7 @@ Find:
 2. The test-id attribute(s) in locators, with counts: `data-testid`, `data-test-id`, `data-test`, `data-qa`, `data-cy`, `data-e2e`, `id`, custom. Also `testIdAttribute` in config.
 3. XPath and `nth`/index usage: allowed, or a last resort? Any written locator policy (`README`, `CONTRIBUTING`, lint rules)?
 4. Scoping inside a container: chained locators, `filter({ hasText })`, `within()`, a row/card helper, a table component.
-5. iframes: `frameLocator`, `contentFrame`, `switchTo().frame`, `cy.iframe`, a helper.
+5. iframes: `frameLocator`, `contentFrame`, `switchTo().frame`, `cy.iframe`, a helper. Shadow DOM: `.shadow()`, `includeShadowDom` (also in `cypress.config`), `getShadowRoot` / `shadow_root`, `shadow$`, `>>>`, `shadowCss`, `executeScript` with `shadowRoot`, a helper; in Playwright, locators that start from a custom element (a tag with a `-`).
 6. Interaction wrappers: custom `click`/`fill`/`type` helpers or element wrapper classes that must be used instead of the raw API.
 7. Waits: `waitForResponse`, `route`, `cy.intercept` + `cy.wait('@alias')`, `WebDriverWait`/`ExpectedConditions`, custom wait helpers, fixed sleeps (count them; note if they are banned).
 8. New tabs and windows: `waitForEvent('popup')`, `context.waitForEvent('page')`, `getWindowHandles` + `switchTo().window`, `switchToWindow`, Cypress `invoke('removeAttr', 'target')`, a helper.
@@ -120,7 +120,7 @@ Write the profile with these sections. Each line is a fact with its evidence and
 ## Stack           language, runner, driver, assertion lib, BDD, reporter
 ## Layout          folders and file naming for tests, pages, components, fixtures, data
 ## Architecture    pattern, base classes, how pages are made and reached, registration files
-## Locators        API style, test-id attribute, fallback order, scoping, frames, wrappers
+## Locators        API style, test-id attribute, fallback order, scoping, frames, shadow roots, wrappers
 ## Waits           network waits, UI waits, banned patterns
 ## Assertions      library, style, where they live
 ## Tests           skeleton, hooks, tags, test-management IDs
@@ -132,7 +132,7 @@ Write the profile with these sections. Each line is a fact with its evidence and
 ## Open questions  every mixed/unknown item, as a question for the interview
 ```
 
-Every quirk in "Quirks in real recordings" (recording-json.md) needs a rule in the generator: page types by URL template, other sites, new tabs, frames, containers, custom dropdowns, check/uncheck, noise requests. For each one, the rule comes from the profile when the project already handles that case, from the user's answer, or from the framework defaults in section 4. Mark which, so the hand-off can list the rules that came from defaults.
+Every quirk in "Quirks in real recordings" (recording-json.md) needs a rule in the generator: page types by URL template, other sites, new tabs, frames, shadow roots, containers, custom dropdowns, check/uncheck, noise requests. For each one, the rule comes from the profile when the project already handles that case, from the user's answer, or from the framework defaults in section 4. Mark which, so the hand-off can list the rules that came from defaults.
 
 ## 4. Framework defaults (use when the profile says unknown and the user picks the default)
 
@@ -144,10 +144,10 @@ Every quirk in "Quirks in real recordings" (recording-json.md) needs a rule in t
 | WebdriverIO | `$('[data-testid=...]')` -> `$('aria/Name')` -> CSS | `$(container).$(...)` | `waitUntil` on UI state, or mocks if used | `expect-webdriverio` |
 | Selenide | `$(byTestId)`/`$("[data-testid=...]")` -> `$(byText)` | `$(container).$(...)` | condition waits (`shouldBe(visible)`) | `should*` conditions |
 
-| Framework | New tab | Check / uncheck | iframe |
-|---|---|---|---|
-| Playwright | `const popup = page.waitForEvent('popup')` before the click, then `await popup` | `check()` / `uncheck()` / `setChecked()` | `frameLocator(...)` / `locator(...).contentFrame()` |
-| Cypress | no multi-tab: remove `target` (`invoke('removeAttr', 'target')`) or `cy.visit(href)` | `check()` / `uncheck()` | `its('0.contentDocument.body')` or the `cypress-iframe` plugin |
-| Selenium / WebDriver | `getWindowHandles()` + `switchTo().window(...)`, and switch back | click only when `isSelected()` differs | `switchTo().frame(...)` and `switchTo().defaultContent()` |
-| WebdriverIO | `switchWindow(urlOrTitle)` | click only when `isSelected()` differs | `switchFrame(...)` (v9) or `switchToFrame` |
-| Selenide | `switchTo().window(index)` | `setSelected(true/false)` | `switchTo().frame(...)` |
+| Framework | New tab | Check / uncheck | iframe | Shadow root (open) |
+|---|---|---|---|---|
+| Playwright | `const popup = page.waitForEvent('popup')` before the click, then `await popup` | `check()` / `uncheck()` / `setChecked()` | `frameLocator(...)` / `locator(...).contentFrame()` | nothing to enter: chain from the host, `page.locator('user-card').getByRole(...)`; no XPath |
+| Cypress | no multi-tab: remove `target` (`invoke('removeAttr', 'target')`) or `cy.visit(href)` | `check()` / `uncheck()` | `its('0.contentDocument.body')` or the `cypress-iframe` plugin | `cy.get('user-card').shadow().find(...)` |
+| Selenium / WebDriver | `getWindowHandles()` + `switchTo().window(...)`, and switch back | click only when `isSelected()` differs | `switchTo().frame(...)` and `switchTo().defaultContent()` | Selenium 4: `host.getShadowRoot().findElement(By.cssSelector(...))`, one per host; CSS only |
+| WebdriverIO | `switchWindow(urlOrTitle)` | click only when `isSelected()` differs | `switchFrame(...)` (v9) or `switchToFrame` | v9: chain from the host; v8: `$('user-card').shadow$(...)` |
+| Selenide | `switchTo().window(index)` | `setSelected(true/false)` | `switchTo().frame(...)` | `$(shadowCss(target, host, innerHosts...))` |

@@ -11,6 +11,7 @@ import {
   getPreviousSiblings,
   getSelectorDebugMode,
   rootOf,
+  visibleText,
 } from './selectorGenerator';
 import { isSecretInput } from './secretInputs';
 
@@ -52,7 +53,7 @@ function extractAnchorValue(el: Element, attr: string): string {
   switch (attr) {
     case 'innerText': {
       if (el.tagName.toLowerCase() === 'select') return '';
-      const raw = (el as HTMLElement).innerText?.trim();
+      const raw = visibleText(el);
       if (!raw) return '';
       // Use only the first line — multi-line innerText means it's a container
       // aggregating text from many children, which is not a useful descriptor.
@@ -352,7 +353,7 @@ function getElementDisplayText(el: Element): string {
 
   // For buttons, get the inner text (including nested spans/icons text)
   if (tag === 'button') {
-    const text = htmlEl.innerText?.trim();
+    const text = visibleText(el);
     if (text) return text;
     // Try nested img alt, svg title, or aria-label
     const img = el.querySelector('img[alt]');
@@ -368,7 +369,7 @@ function getElementDisplayText(el: Element): string {
 
   // For links, get text
   if (tag === 'a') {
-    const text = htmlEl.innerText?.trim();
+    const text = visibleText(el);
     if (text) return text;
     const img = el.querySelector('img[alt]');
     if (img) return img.getAttribute('alt') || '';
@@ -386,7 +387,7 @@ function getElementDisplayText(el: Element): string {
 
   // For li elements (dropdown items), get the full inner text
   if (tag === 'li') {
-    const text = htmlEl.innerText?.trim();
+    const text = visibleText(el);
     if (text) return text;
     return el.getAttribute('aria-label') || (el.textContent || '').trim() || '';
   }
@@ -394,13 +395,13 @@ function getElementDisplayText(el: Element): string {
   // For elements with interactive roles, try inner text then attributes
   const role = el.getAttribute('role');
   if (role) {
-    const text = htmlEl.innerText?.trim();
+    const text = visibleText(el);
     if (text) return text;
     return el.getAttribute('aria-label') || (el.textContent || '').trim() || '';
   }
 
   // Generic fallback: try innerText, then textContent (first line only)
-  const text = (htmlEl.innerText || '').trim().split('\n')[0].trim();
+  const text = visibleText(el).split('\n')[0].trim();
   if (text) return text;
   return (el.textContent || '').trim().split('\n')[0].trim();
 }
@@ -453,7 +454,7 @@ export function collectElementInfo(el: Element): ElementInfo {
 
   const isSelect = el.tagName.toLowerCase() === 'select';
   const displayText = getElementDisplayText(el);
-  const innerText = isSelect ? '' : (htmlEl.innerText || '').trim().split('\n')[0].trim().slice(0, 200);
+  const innerText = isSelect ? '' : visibleText(el).split('\n')[0].trim().slice(0, 200);
   const textContent = isSelect ? '' : (el.textContent || '').trim().split('\n')[0].trim().slice(0, 200);
   const accessibleName = getAccessibleName(el);
 

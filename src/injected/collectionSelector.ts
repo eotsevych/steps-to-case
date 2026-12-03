@@ -4,7 +4,8 @@
  */
 
 import type { CollectionPick } from '../types';
-import { isUtilityClass, queryScoped, rootOf } from './selectorGenerator';
+import { joinShadow, splitShadow } from '../lib/shadowHosts';
+import { composedContains, isUtilityClass, queryScoped, rootOf, SHADOW_TOP, shadowScope, visibleText } from './selectorGenerator';
 
 const TEST_ATTRS = ['data-testid', 'data-test-id', 'data-test', 'data-cy', 'data-qa'];
 const MAX_LEVELS = 6;          // how far up a repeating row is looked for
@@ -29,12 +30,12 @@ function kindCss(el: Element): string {
 /** kindCss, with its position when the parent holds other children of the same kind (the title link, not the other link). */
 function positionedCss(el: Element): string {
   const kind = kindCss(el);
-  const siblings = Array.from(el.parentElement?.children ?? []);
+  const siblings = Array.from(el.parentNode?.children ?? []);
   if (siblings.filter(c => c.matches(kind)).length < 2) return kind;
   return `${kind}:nth-of-type(${siblings.filter(c => c.tagName === el.tagName).indexOf(el) + 1})`;
 }
 
-/** A selector that matches only `el`: its id when stable, else a path up to the first ancestor that singles it out. */
+/** A selector that matches only `el` in its own tree: its id when stable, else a path up to the first ancestor that singles it out. */
 export function uniqueCss(el: Element): string {
   const root = rootOf(el);
   const parts: string[] = [];
@@ -46,6 +47,7 @@ export function uniqueCss(el: Element): string {
     parts.unshift(positionedCss(node));
     const matched = root.querySelectorAll(parts.join(' > '));
     if (matched.length === 1 && matched[0] === el) break;
+    if (node.parentNode instanceof ShadowRoot) parts[0] += SHADOW_TOP;
   }
   return parts.join(' > ');
 }
@@ -67,15 +69,16 @@ function hrefPrefix(href: string): string | null {
 
 /** Text of one item, child elements included, whitespace collapsed: what a test reads from it. */
 export function itemText(el: Element): string {
-  const text = (el instanceof HTMLElement ? el.innerText : el.textContent) ?? '';
+  const text = el instanceof HTMLElement ? visibleText(el) : el.textContent ?? '';
   return text.replace(/\s+/g, ' ').trim().slice(0, MAX_ITEM_TEXT);
 }
 
 const sameItems = (a: Element[], b: Element[]) => a.length === b.length && a.every((el, i) => el === b[i]);
 
-/** Items a selector matches inside `within` (its descendants), or on the whole page. */
+/** Items a selector matches inside `within` (its descendants, in the tree `el` is in), or on the whole page. */
 function queryIn(el: Element, selector: string, within?: Element | null): Element[] {
   if (!within) return query(el, selector);
+  if (rootOf(within) !== rootOf(el)) return query(el, selector).filter(item => composedContains(within, item));
   try {
     return Array.from(within.querySelectorAll(selector));
   } catch {
@@ -85,7 +88,8 @@ function queryIn(el: Element, selector: string, within?: Element | null): Elemen
 
 /**
  * The shortest selector that matches exactly the same items, on the page or inside `within`: the last parts
- * of the path ("h3.title", "#results a.hit"), or the full path when nothing shorter does. A bare tag ("td") is too easy to break.
+ * of the path ("h3.title", "#results a.hit"), or the full path when nothing shorter does. A bare tag ("td") is too easy to break,
+ * a custom element's ("user-card") is not.
  */
 function shortestEquivalent(el: Element, selector: string, items: Element[], within?: Element | null): string {
   const parts = selector.split(' > ');
@@ -96,8 +100,9 @@ function shortestEquivalent(el: Element, selector: string, items: Element[], wit
     candidates.push(tail.join(' '), tail.join(' > '));
     if (anchor) candidates.push(`${anchor} ${tail.join(' ')}`);
   }
+  if (selector.includes(SHADOW_TOP)) candidates.push(selector.replace(SHADOW_TOP, ''));
   for (const candidate of candidates) {
-    if (!/[.#[]/.test(candidate)) continue;
+    if (!/[.#[]|(^| )[a-z]\w*-/.test(candidate)) continue;
     if (sameItems(queryIn(el, candidate, within), items)) return candidate;
   }
   return selector;
@@ -126,15 +131,17 @@ export function matchCollection(el: Element, within?: Element | null): { pick: C
   const inner: Element[] = []; // from the row's child down to el
   let row: Element = el;
   for (let level = 0; level < MAX_LEVELS; level++) {
-    const parent = row.parentElement;
-    if (!parent || parent === document.documentElement) break;
+    const parent = row.parentNode;
+    if (!parent || parent instanceof Document || parent === document.documentElement) break;
     const rowKind = kindCss(row);
     const hasPeers = Array.from(parent.children).some(c => c !== row && c.matches(rowKind));
     if (hasPeers && !(level === 0 && CELL_TAGS.has(el.tagName))) {
-      const selector = [uniqueCss(parent), rowKind, ...inner.map(positionedCss)].join(' > ');
+      const rowCss = parent instanceof Element ? `${uniqueCss(parent)} > ${rowKind}` : rowKind + SHADOW_TOP;
+      const selector = [rowCss, ...inner.map(positionedCss)].join(' > ');
       const items = query(el, selector);
       if (items.length >= 2 && items.includes(el) && items.length > (best?.items.length ?? 0)) best = { selector, items };
     }
+    if (!(parent instanceof Element)) break;
     inner.unshift(row);
     row = parent;
   }
@@ -148,20 +155,37 @@ export function matchCollection(el: Element, within?: Element | null): { pick: C
     const items = query(el, selector);
     if (items.length >= 2 && items.length < best.items.length && items.includes(el)) best = { selector, items };
   }
-  if (!within) return { pick: pickOf(shortestEquivalent(el, best.selector, best.items), best.items), items: best.items, outside: [] };
+  // One item per component: the price in the shadow root of every <product-card>
+  const root = rootOf(el);
+  if (best.items.length < 2 && root instanceof ShadowRoot) {
+    const selector = joinShadow([matchCollection(root.host).pick.selector], uniqueCss(el));
+    const items = queryScoped(selector);
+    if (items.length >= 2 && items.includes(el)) {
+      if (!within) return { pick: pickOf(selector, items), items, outside: [] };
+      const inside = items.filter(item => composedContains(within, item));
+      return {
+        pick: scopedPick(selector, inside, items, !composedContains(within, el)),
+        items: inside,
+        outside: items.filter(item => !composedContains(within, item)),
+      };
+    }
+  }
+
+  const scope = shadowScope(el);
+  if (!within) return { pick: pickOf(scope + shortestEquivalent(el, best.selector, best.items), best.items), items: best.items, outside: [] };
 
   // Inside a container: only its items count, and the selector only has to be right inside it ("h3.name").
   // The page count is for that same selector, so it shows what the container leaves out.
-  const pickedOutside = !within.contains(el);
+  const pickedOutside = !composedContains(within, el);
   const selector = pickedOutside
     ? best.selector
-    : shortestEquivalent(el, best.selector, best.items.filter(item => within.contains(item)), within);
+    : shortestEquivalent(el, best.selector, best.items.filter(item => composedContains(within, item)), within);
   const pageItems = query(el, selector);
-  const inside = pageItems.filter(item => within.contains(item));
+  const inside = pageItems.filter(item => composedContains(within, item));
   return {
-    pick: scopedPick(selector, inside, pageItems, pickedOutside),
+    pick: scopedPick(scope + selector, inside, pageItems, pickedOutside),
     items: inside,
-    outside: pageItems.filter(item => !within.contains(item)),
+    outside: pageItems.filter(item => !composedContains(within, item)),
   };
 }
 
@@ -176,10 +200,11 @@ export function checkCollection(selector: string, within?: Element | null, short
   } catch {
     return null;
   }
-  const inScope = (all: Element[]) => (within ? all.filter(item => within.contains(item)) : all);
+  const inScope = (all: Element[]) => (within ? all.filter(item => composedContains(within, item)) : all);
   let items = inScope(pageItems);
   // Nothing in scope: any selector "matches the same nothing", so keep the one given
-  const shortened = shorten && items.length ? shortestEquivalent(items[0], selector, items, within) : selector;
+  const { hosts, css } = splitShadow(selector);
+  const shortened = shorten && items.length ? joinShadow(hosts, shortestEquivalent(items[0], css, items, within)) : selector;
   if (shortened !== selector) {
     pageItems = queryScoped(shortened);
     items = inScope(pageItems);

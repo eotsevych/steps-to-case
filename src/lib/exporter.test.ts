@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Action, RecordingState, StepPage } from '../types';
-import { buildExportRecording, exportToJson } from './exporter';
+import { buildExportRecording, buildSingleStepExport, exportToJson } from './exporter';
 import { generateTestCase } from './testCaseGenerator';
 import { normalizeImportedRecording } from './recordingImport';
 import { buildVault } from './vault';
@@ -220,6 +220,51 @@ describe('container identity', () => {
     expect(step).toMatchObject({ actionName: 'Click on "Buy" in "Confirm"', containerLabel: 'Confirm' });
     expect(step).not.toHaveProperty('containerIdentity');
     expect(normalizeImportedRecording(JSON.parse(exportToJson(recording))).pages[0].actions[0].containerContext).toEqual(dialog);
+  });
+});
+
+describe('shadow DOM', () => {
+  const inShadow = (id: string, overrides: Partial<Action> = {}) => action(id, 'app.test', {
+    selectors: { primary: { type: 'css', value: 'p.sum', score: 1 }, alternatives: [], shadowHost: 'app-shell >>> price-calculator' },
+    ...overrides,
+  });
+  const card = { containerTag: 'div', containerLabel: 'Card', containerHtml: '<div/>', shadowHost: 'app-shell' };
+  const assert = (id: string, assertion: NonNullable<NonNullable<Action['expectedResults']>[0]['assertion']>) =>
+    inShadow(id, { type: 'assert', expectedResults: [{ description: id, assertion }] });
+  const listOf = (selector: string) => ({ type: 'collection' as const, collection: { selector, quantifier: 'every' as const, match: 'contains' as const }, expectedValue: '$' });
+
+  it('exports the hosts of an element, a container and a list, and survives a JSON round trip', () => {
+    const original = buildExportRecording(state([page('p', '/', [
+      inShadow('click', { containerContext: card }),
+      assert('visible', { type: 'visible' }),
+      assert('list', listOf('product-card >>> span.price')),
+      action('plain', 'app.test'),
+    ], 0)]));
+    const [click, visible, list, plain] = original.pages[0].steps;
+
+    expect(click).toMatchObject({ shadowHosts: ['app-shell', 'price-calculator'], containerShadowHosts: ['app-shell'] });
+    expect(visible).toMatchObject({ stepType: 'ASSERTION_WITH_ELEMENT', shadowHosts: ['app-shell', 'price-calculator'] });
+    // The hosts of the list, not of the example item, and plain CSS inside the last one
+    expect(list).toMatchObject({ shadowHosts: ['product-card'], collection: { selector: 'span.price' } });
+    expect(plain).not.toHaveProperty('shadowHosts');
+    expect(exportToJson(original)).not.toContain('>>>');
+
+    const imported = normalizeImportedRecording(JSON.parse(exportToJson(original)));
+    const actions = imported.pages[0].actions;
+    expect(actions[0].selectors.shadowHost).toBe('app-shell >>> price-calculator');
+    expect(actions[0].containerContext).toEqual(card);
+    expect(actions[2].expectedResults![0].assertion!.collection!.selector).toBe('product-card >>> span.price');
+    expect(buildExportRecording(state(imported.pages))).toEqual(original);
+  });
+
+  it('a list selector edited to the page itself has no hosts', () => {
+    const [step] = buildExportRecording(state([page('p', '/', [assert('l', listOf('ul li'))], 0)])).pages[0].steps;
+    expect(step).not.toHaveProperty('shadowHosts');
+  });
+
+  it('exports the hosts in the single-page shape too', () => {
+    const [step] = buildSingleStepExport(state([page('p', '/', [inShadow('a', { containerContext: card })], 0)]));
+    expect(step).toMatchObject({ shadowHosts: ['app-shell', 'price-calculator'], containerShadowHosts: ['app-shell'] });
   });
 });
 

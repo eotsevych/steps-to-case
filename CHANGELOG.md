@@ -1,5 +1,33 @@
 # Changelog · Історія змін
 
+## 1.2.1 — December 2026 · грудень 2026
+
+### English
+
+#### New
+
+- **Shadow DOM in the export.** A step has `shadowHosts` when its element is in an open shadow root: the hosts to go through, outermost first. `containerShadowHosts` says the same about its container. `containerHtml` shows a shadow root as `<template shadowrootmode="open">`. Loading the JSON keeps them. The AI prompt, the generator skill and its setup have the rules for it: run `/stepstocase-setup` again, or copy the new `recording-json.md`, to use them in an existing `/generate-autotest`.
+- **What's new on the start screen.** The start screen says what changed and what to do about it (for example, a command to run). It is collapsed; the chevron opens and closes it.
+
+#### Fixed
+
+- **Picking inside a shadow root.** The picker (Assertion, Container, Capture, List) only saw a web component as one block. It now highlights and picks the elements inside its open shadow root, also in nested ones, and the arrow keys go in and out of it.
+- **Clicks in web components.** A click on an icon component inside a button was recorded as a click on a part of the icon (`rect`); it is now the button. A button whose text comes through a slot (`<my-button>Save</my-button>`) was recorded without a name.
+- **Web components as containers and list items.** A component picked as a container had no content: no texts to identify it by, and an empty `containerHtml`. Its shadow root is now read too (secrets stay masked), and it is compared with the other components of its kind. A list can hold one item per component (the price in every `product-card`), and the item texts of components are shown.
+
+### Українська
+
+#### Нове
+
+- **Shadow DOM в експорті.** Крок має `shadowHosts`, якщо його елемент у відкритому shadow root: хости, через які треба пройти, від зовнішнього до внутрішнього. `containerShadowHosts` каже те саме про контейнер. `containerHtml` показує shadow root як `<template shadowrootmode="open">`. Завантаження JSON їх зберігає. Правила для цього є в AI-промпті, у скілі генератора та в його налаштуванні: запустіть `/stepstocase-setup` ще раз або скопіюйте новий `recording-json.md`, щоб користуватися ними в наявному `/generate-autotest`.
+- **Що нового на стартовому екрані.** Стартовий екран показує, що змінилося і що варто зробити (наприклад, яку команду запустити). Повідомлення згорнуте; шеврон його розгортає і згортає.
+
+#### Виправлено
+
+- **Вибір усередині shadow root.** Вибір елемента (Assertion, Container, Capture, List) бачив вебкомпонент лише як один блок. Тепер він підсвічує і вибирає елементи всередині відкритого shadow root, також у вкладених, а стрілки заходять у нього і виходять назовні.
+- **Кліки у вебкомпонентах.** Клік на компонент-іконку всередині кнопки записувався як клік на частину іконки (`rect`); тепер це кнопка. Кнопка, текст якої приходить через slot (`<my-button>Save</my-button>`), записувалася без назви.
+- **Вебкомпоненти як контейнери та елементи списку.** Компонент, вибраний контейнером, не мав вмісту: ні текстів, за якими його впізнати, ні `containerHtml`. Тепер читається і його shadow root (секрети залишаються замаскованими), і він порівнюється з іншими компонентами свого типу. Список може мати по одному елементу в кожному компоненті (ціна в кожному `product-card`), а тексти елементів-компонентів показуються.
+
 ## 1.2.0 — November 2026 · листопад 2026
 
 ### English

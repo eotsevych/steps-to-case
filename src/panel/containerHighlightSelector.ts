@@ -1,4 +1,5 @@
 import type { Action, SelectorOption } from '../types';
+import { SHADOW_SEPARATOR } from '../lib/shadowHosts';
 
 const DATA_ATTRS = ['data-testid', 'data-test-id', 'data-test', 'data-cy', 'data-qa'];
 const ATTRS = ['name', 'aria-label', 'placeholder', 'title', 'alt', 'href', 'value'];
@@ -63,7 +64,7 @@ function firstCssSelectorCandidate(action: Action): string {
 export function getAllContainerHighlightSelectors(action: Action): string[] {
   const list: string[] = [];
   // Every selector is relative to the element's shadow root, if it is in one (see queryScoped)
-  const scope = action.selectors?.shadowHost ? `${action.selectors.shadowHost} >>> ` : '';
+  const scope = action.selectors?.shadowHost ? action.selectors.shadowHost + SHADOW_SEPARATOR : '';
   const add = (sel: string) => {
     const trimmed = sel.trim();
     if (trimmed && !list.includes(scope + trimmed)) list.push(scope + trimmed);

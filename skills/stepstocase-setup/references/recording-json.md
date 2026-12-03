@@ -33,7 +33,7 @@ Rules:
 
 - **Order.** Top-level `stepOrder` is global across all pages. A page visited twice (same domain + path) is listed once with all its steps together. Run the steps sorted by `stepOrder`, never page by page.
 - **Empty values are removed.** Empty strings and empty objects are dropped from the file. A missing field means "empty". Never fail on a missing field.
-- **No selectors.** The file has no CSS/XPath selector for an element. Build locators from the element fields below. The one exception is `collection.selector` of a list assertion (see "Assertions").
+- **No selectors.** The file has no CSS/XPath selector for an element. Build locators from the element fields below. The exceptions are `collection.selector` of a list assertion (see "Assertions") and the shadow hosts in `shadowHosts` / `containerShadowHosts` (see "Shadow DOM").
 - **Passwords are masked.** A value of `••••••••` is a password. Never type it literally. Use the project's secret source.
 - **Other domains.** A page on another domain (an SSO login, for example) still shows only its path in `pageUrl`. `triggeredNavigationUrl` on the step before it shows where the flow went.
 
@@ -101,6 +101,8 @@ Assertion steps have the same fields with the `assertElement` prefix (`assertEle
 | `triggeredRequests` | Up to 3 fetch/XHR calls to the app's own host or a sibling host, made after the action: `{url, status}`. `url` is a path, or `host/path` for a sibling host such as `api.example.com/orders`. There is **no HTTP method**: the browser API that records them does not expose it. Many are noise; see "Quirks" |
 | `frameUrl` | The element is inside an iframe loaded from this URL |
 | `frameId` / `frameName` | `id` / `name` of that `<iframe>` element (StepsToCase 1.1.0+; `frameId` only for same-origin frames) |
+| `shadowHosts` | The element is inside an open shadow root: CSS of the hosts, outermost first (StepsToCase 1.2.1+). Absent = the element is in the page itself, or the recording is older. See "Shadow DOM" |
+| `containerShadowHosts` | The same for the container of the step, when the container itself is inside a shadow root |
 | `pageQuery` | Query string of the page the step ran on, for example `?filename=tryhtml_select` (StepsToCase 1.1.0+). Secret-looking values are masked as `••••••••` |
 | `tab` | The browser tab the step ran in: `2` = the first tab opened during the recording, `3` = the next. Absent = the starting tab (StepsToCase 1.1.0+) |
 | `containerTag` / `containerLabel` / `containerHtml` | The container the user picked for a repeated element (row, card, dialog). `containerHtml` is stripped HTML: no scripts, styles or SVG, attributes cut at 100 characters, at most 2000 characters |
@@ -117,7 +119,7 @@ Two product cards both have a Buy button. `containerLabel` is the name of the ki
 "containerIdentityUnique": true
 ```
 
-- Each item is one fact about the container. `source` says where the value is: `text` is the container's own text, `@name` is an attribute of the container, anything else is CSS of an element **inside** the container whose text is the value (`h3`, `span.name`, `[data-testid="title"]`). The CSS is a hint from the recorded page, not a stable locator: prefer a stable attribute of that element from `containerHtml`.
+- Each item is one fact about the container. `source` says where the value is: `text` is the container's own text, `@name` is an attribute of the container, anything else is CSS of an element **inside** the container whose text is the value (`h3`, `span.name`, `[data-testid="title"]`). It can be inside a shadow root in the container. The CSS is a hint from the recorded page, not a stable locator: prefer a stable attribute of that element from `containerHtml`.
 - Several items: the container matches all of them (name and size).
 - `value` is test data, not part of the locator's name. The same `containerLabel` with other values is the same component with another argument.
 - `containerIdentityUnique`: `true` means the values matched only this container on the page while recording; `false` means other containers matched too; missing means it was not checked (nothing to compare with). It says nothing about the page tomorrow.
@@ -181,7 +183,8 @@ The tester picked one item of a list (a search result title, a price in every ca
 }
 ```
 
-- **Items.** The items are the elements that match `collection.selector`, CSS from the page root. It is the one selector in the file: it comes from the recorded page, so prefer an equivalent from stable attributes (a test id, a role, a semantic class) when the page object or the example item's `assertElementAttributes` show one, but keep its meaning: the same items, no more and no fewer. The `assertElement*` fields describe the item the tester picked as the example.
+- **Items.** The items are the elements that match `collection.selector`, CSS from the page root (or from the last shadow host, see `shadowHosts` below). It is the one element selector in the file: it comes from the recorded page, so prefer an equivalent from stable attributes (a test id, a role, a semantic class) when the page object or the example item's `assertElementAttributes` show one, but keep its meaning: the same items, no more and no fewer. The `assertElement*` fields describe the item the tester picked as the example.
+- **`shadowHosts` on a list step**: the items are in open shadow roots (see "Shadow DOM"). `collection.selector` is then CSS inside the last host's shadow root, not from the page root. A host can match **many** elements: `"shadowHosts": ["product-card"]` with `"selector": "span.price"` is the price in every product card, one item per component.
 - **Read each item on its own.** An item's text is its whole visible text, child elements included (`Process for <em>Block</em>` is one text), whitespace collapsed. Never check the text of the whole list at once: the end of one item and the start of the next can join into a false match.
 - **`rule` and `match`** (`actionValue` is the expected value, or the variable from `valueFrom`):
 
@@ -240,6 +243,34 @@ A recording captures what the browser saw, including noise. Apply these rules be
 
 - `frameUrl` set: the element is inside an iframe. Locate the iframe by `frameId`, then `frameName`, then `frameUrl`. If `frameUrl` equals the page URL or is `about:blank`, the iframe has no URL of its own (it was built with `srcdoc` or `document.write`), so only `frameId` / `frameName` identify it. Without them (exports from 1.0.x, or an unnamed cross-origin iframe), find the iframe by its `id`, `name` or `title` in an existing page object, or in the live page. If neither is possible, write a TODO naming the step and say so in the reply.
 - `frameUrl` can be **missing** for an element that is inside an iframe (in the same recording, other steps in that iframe have it). If an element cannot be found on the page, look in its iframes.
+
+### Shadow DOM
+
+`shadowHosts` set: the element is **not** in the page's own DOM tree. It is in the open shadow root of the last host in the list, and each host is in the shadow root of the one before it (the first is in the page). A plain selector or an XPath from the page root does not find it, so the locator must go through every host:
+
+```json
+"elementTag": "button",
+"elementAccessibleName": "Comfort",
+"shadowHosts": ["#deal > price-calculator", "fee-note"]
+```
+
+Find `#deal > price-calculator`, enter its shadow root, find `fee-note` in it, enter its shadow root, find the button there.
+
+- **How to enter a shadow root** is the project's way, or the framework's:
+  - Playwright: CSS, role, text, label and test-id locators go through open shadow roots by themselves, so chain from the host: `page.locator('price-calculator').getByRole('button', { name: 'Comfort' })`. XPath does not. There is no `>>>`.
+  - Cypress: `.shadow()` after each host, or `{ includeShadowDom: true }`.
+  - Selenium 4: `getShadowRoot()` (`shadow_root` in Python) on each host, then **CSS only** inside it, never XPath.
+  - WebdriverIO: v9 goes through by itself; in v8 use `shadow$` or the `>>>` deep selector.
+  - Selenide: `$(shadowCss("button", "price-calculator", "fee-note"))`: the target first, then the hosts, outermost first.
+- **The hosts are hints.** They come from the recorded page. Keep the custom element's tag (`price-calculator`) and stable attributes; drop positions (`:nth-child(2)`) and paths when the tag is unique on the page or a container says which one.
+- **Keep every host that is needed**, in order, as part of the locator. When one component is used in many steps, make the host one shared locator or component class, as the project does for shared parts.
+- **IDs and labels repeat.** An `id`, `name` or label is only unique inside its own shadow root: `#amount` can exist once in each component, so never use it without the host.
+- **With a container** (`containerLabel`): the first `containerShadowHosts` lead to the container; the hosts after them lead from the container to the element. No `containerShadowHosts`: the container is in the page itself. When a host **is** the container (`containerTag` is that component, for example `product-card`), it is one step, not two: find the container, then enter its shadow root. `containerIdentity` decides which container it is, never the position or a recorded value in the host's CSS (`product-card[name="Item 2"]`). Its values can be inside the container's shadow root.
+- **`containerHtml`** shows an open shadow root as `<template shadowrootmode="open">...</template>`, first inside its host. It is not a `<template>` of the page: what is in it is on the page, inside that host's shadow root. Never write `template` in a locator.
+- **Text of a component.** A host whose text is in its shadow root has no text of its own: `textContent()` / `innerText()` of `product-card` return an empty string (Playwright's `toContainText`, `toHaveText` and `filter({ hasText })` do see it). Read or save a value from the element inside.
+- **Text through a slot.** In `<my-button>Save</my-button>` the text belongs to `my-button`, although a `button` inside the shadow root shows it. Locate that button by role and name; check its text on the host.
+- **Closed shadow roots** cannot be entered. The recording then has the host itself as the element, without `shadowHosts` for that root.
+- `shadowHosts` is **missing** in recordings from StepsToCase 1.2.0 and older, also for elements in a shadow root. If an element cannot be found on the page, and a custom element (a tag with a `-`) is in `containerHtml` or the page object, look in its shadow root.
 
 ### Elements and locators
 

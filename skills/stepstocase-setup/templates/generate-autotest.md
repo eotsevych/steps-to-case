@@ -29,7 +29,7 @@ Field reference: [references/recording-json.md](references/recording-json.md). P
 5. Clean the recording with "Quirks in real recordings" in the reference, and write down the result before you code:
    - page types: each recorded page -> its site (`pageDomain`) -> its URL template -> page object;
    - tabs: which tab each step runs in (links with `target="_blank"` open new ones);
-   - per step: the verb, the locator source (stable attributes only), the business request to wait for (noise removed), and the page it really belongs to (navigation can be filed one step late);
+   - per step: the verb, the locator source (stable attributes only), the shadow hosts it is in (`shadowHosts`), the business request to wait for (noise removed), and the page it really belongs to (navigation can be filed one step late);
    - elements that repeat (the same element on several pages or in another language) -> one locator.
 
    Show this plan in a few lines at the start of your reply, so the user sees how you read the recording.
@@ -75,7 +75,7 @@ Get the verb of a `RECORDED` step from `actionType` when it is present. Older re
 
 ## 3. Locators
 
-Build each locator from the element fields. There are no element selectors in the JSON (only the list selector of `ASSERTION_WITH_COLLECTION`, see 5). Pick the first option that is unique on the page:
+Build each locator from the element fields. There are no element selectors in the JSON (only the list selector of `ASSERTION_WITH_COLLECTION`, see 5, and the shadow hosts). Pick the first option that is unique on the page:
 
 {{LOCATOR_ORDER}}
 
@@ -86,6 +86,7 @@ Build each locator from the element fields. There are no element selectors in th
   Read `containerHtml` to find a stable attribute of the container and of the element inside it.
 - `containerIdentity` present: the tester chose what tells this container from the similar ones (see "Container identity" in the reference). Write the operation once, with those values as parameters: find the container that matches all of them, require exactly one match, then act on the element inside it (`buyProduct("Item 1")`, `editCustomer({ name: "Ben" })`). Never one method per item (`buyItem1`), and never a row position. If a method for this `containerLabel` and element already exists, call it with the new values. `containerIdentityUnique: false`: generate the step and add a `// TODO` that the recorded values matched more than one container.
 - `frameUrl` present: {{FRAME_RULE}} If `frameUrl` equals the page URL, or is missing for an element that is in an iframe, see "Frames" in the reference.
+- `shadowHosts` present: the element is inside a shadow root, so a locator from the page root does not find it. Go through every host in order: {{SHADOW_RULE}} IDs and names are unique only inside their own shadow root, so never use one without its host. Keep the hosts' custom tags and stable attributes, not their positions. With a container, its `containerShadowHosts` come first. `<template shadowrootmode="open">` in `containerHtml` is the host's shadow root, never part of a locator. See "Shadow DOM" in the reference.
 - {{LOCATOR_STORAGE_RULE}}
 
 Example in this project's syntax:
@@ -135,7 +136,7 @@ Example in this project's syntax:
 
 ### Lists (`ASSERTION_WITH_COLLECTION`)
 
-The items are the elements that match `collection.selector` (see "A list" in the reference). Make it a locator for all items in the page object, from stable attributes when they give the same items; never one locator per item. With `containerLabel` on the step, the items are only those inside that container: locate the container (with `containerIdentity` as parameters), then the items inside it. Read each item's text (or `collection.attribute`) on its own, never the text of the whole list.
+The items are the elements that match `collection.selector` (see "A list" in the reference). Make it a locator for all items in the page object, from stable attributes when they give the same items; never one locator per item. With `containerLabel` on the step, the items are only those inside that container: locate the container (with `containerIdentity` as parameters), then the items inside it. With `shadowHosts` on the step, the selector is CSS inside the last host, and a host can match many components (one item in each). Read each item's text (or `collection.attribute`) on its own, never the text of the whole list.
 
 | `collection.rule` + `match` | Passes when |
 |---|---|
@@ -190,7 +191,7 @@ Skeleton:
 1. Run `{{COMPILE_COMMAND}}`. Fix every error you caused.
 2. Every top-level step is covered by a call, in `stepOrder`, and no step is lost.
 3. Existing classes and methods were reused; new ones are registered.
-4. Locators are scoped by container and frame wherever the JSON has one. Steps with `containerIdentity` pass its values as arguments.
+4. Locators are scoped by container, frame and shadow host wherever the JSON has one: every step with `shadowHosts` has a locator that goes through its hosts, and none of them is XPath. Steps with `containerIdentity` pass its values as arguments.
 5. Every assertion step has its check. List checks cover all items in one check and fail on an empty list unless `allowEmpty`. Custom rules are implemented as written, or marked as not implemented and listed in the reply.
 6. No `••••••••`, no hard-coded secrets, no fixed sleeps.
 7. Reply with: the files changed; a table `stepOrder | actionName | page object | code call`; the custom rules marked as not implemented, if any.

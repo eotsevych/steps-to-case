@@ -1,0 +1,255 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Shadow DOM check</title>
+  <!--
+    Manual check of StepsToCase on web components (open shadow roots). Serve over http:
+      python3 -m http.server 8124 -d test-pages/shadow-dom   →   http://localhost:8124
+  -->
+  <style>
+    :root {
+      --bg: #f6f7fb; --card: #fff; --ink: #1b1f2a; --muted: #5d6475; --line: #dfe3ec;
+      --brand: #3b5bfd; --bad: #c2410c; --good: #15803d; --code: #f1f3f8;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root { --bg: #12141a; --card: #1b1e27; --ink: #e8eaf0; --muted: #9aa1b2; --line: #2c3040;
+              --brand: #7b93ff; --bad: #fb923c; --good: #4ade80; --code: #232735; }
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+    .page { max-width: 1040px; margin: 0 auto; padding: 32px 16px 64px; display: grid; gap: 24px; }
+    h1 { font-size: 26px; margin: 0; }
+    h2 { font-size: 18px; margin: 0 0 12px; }
+    .row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 24px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 20px; }
+    .row > h2 { grid-column: 1 / -1; margin: 0; }
+    @media (max-width: 720px) { .row { grid-template-columns: minmax(0, 1fr); } }
+    .check { font-size: 14px; padding-left: 20px; margin: 0; }
+    .check li { margin: 0 0 10px; }
+    .check b { color: var(--good); }
+    code, pre { background: var(--code); border-radius: 4px; padding: 1px 4px; font-size: 13px; }
+    .muted { color: var(--muted); font-size: 14px; margin: 0; }
+    .demo { display: grid; gap: 12px; align-content: start; }
+    .cards { display: flex; flex-wrap: wrap; gap: 12px; }
+    button, textarea { font: inherit; }
+    textarea { width: 100%; min-height: 120px; background: var(--bg); color: var(--ink); border: 1px solid var(--line); border-radius: 8px; padding: 8px; font: 13px/1.4 ui-monospace, monospace; }
+    .wide { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 20px; display: grid; gap: 12px; }
+    .scroll { overflow-x: auto; }
+    table { border-collapse: collapse; font-size: 13px; width: 100%; }
+    th, td { text-align: left; border-bottom: 1px solid var(--line); padding: 6px 8px; vertical-align: top; }
+    .ok { color: var(--good); } .bad { color: var(--bad); font-weight: 600; }
+  </style>
+</head>
+<body>
+<div class="page">
+  <header>
+    <h1>Shadow DOM check, StepsToCase 1.2.1</h1>
+    <p class="muted">Left: something to record or pick. Right: what to do, and <b>what you must see</b>. Start a recording first. The export checker is at the bottom.</p>
+  </header>
+
+  <section class="row" id="deal">
+    <h2>1. The reported page: a calculator in a shadow root</h2>
+    <div class="demo">
+      <price-calculator style="display:none"></price-calculator><!-- a hidden twin before the real one -->
+      <price-calculator></price-calculator>
+    </div>
+    <ol class="check">
+      <li><b>+ Container</b>, move over the calculator: <b>the highlight follows the inner parts</b> (heading, Flex, card), not the whole block.</li>
+      <li>Click the edge of the white card: the dialog says <code>div</code>. <b>Not <code>price-calculator</code>.</b></li>
+      <li>In the picker, press ↑ until the whole calculator is marked, then ↓: <b>goes out of the component and back in</b>.</li>
+      <li>Assertion → Element, pick 2,569 → Text equals: <b>the value is 2,569</b>.</li>
+      <li>Click Comfort: <b>step <code>Click on Comfort</code></b>. Type in Payout: <b>a Fill step named Payout</b>.</li>
+      <li>Capture, pick 69.00 EUR: <b>saved as Service fee, value 69.00 EUR</b>.</li>
+      <li>Assertion on "A fee applies" (a component in the component): <b>the export has 2 hosts</b>.</li>
+    </ol>
+  </section>
+
+  <section class="row">
+    <h2>2. One component per item</h2>
+    <div class="demo">
+      <div class="cards" id="catalog"></div>
+      <p class="muted">Recommended</p>
+      <div class="cards" id="recommended"></div>
+    </div>
+    <ol class="check">
+      <li>Assertion → List, pick the price of Lamp: <b>3 items, all three prices marked</b>, the dialog shows $10, $20, $30 (before: 1 item).</li>
+      <li>In that dialog, pick the container around the first three cards (point at the gap between two cards): <b>still 3 items</b>. Pick the Recommended row instead: <b>0 items</b>.</li>
+      <li>Assertion → List, point at Lamp, press ↑ until the whole card is marked, click: <b>3 items, the cards, with their texts</b> (Lamp $20 Buy).</li>
+      <li>+ Container, point at Lamp, ↑ until the whole card, click: <b>"Identify this one by" offers <code>h3: Lamp</code></b>. Tick it: "Tells this container from the similar ones". Name it <code>Product card</code>, then click Buy in Lamp: <b><code>Click on "Buy" in "Product card (Lamp)"</code></b>.</li>
+    </ol>
+  </section>
+
+  <section class="row">
+    <h2>3. Buttons made of components</h2>
+    <div class="demo">
+      <div><button id="icon-button" aria-label="Open settings"><gear-icon></gear-icon></button></div>
+      <div><slot-button>Save changes</slot-button></div>
+      <ul id="buy-list"><li tabindex="0"><buy-box></buy-box></li></ul>
+    </div>
+    <ol class="check">
+      <li>Click the gear: <b><code>Click on Open settings</code></b>, not <code>circle</code> or <code>svg</code>.</li>
+      <li>Click Save changes: <b>the step is named Save changes</b>, not <code>button</code>.</li>
+      <li>Assertion → Element, pick the words Save changes: <b>the text is Save changes</b>.</li>
+      <li>Click Buy now (a plain <code>div</code>): <b><code>Click on Buy now</code></b>, the list row around it is not the step.</li>
+    </ol>
+  </section>
+
+  <section class="row">
+    <h2>4. Password in a component</h2>
+    <div class="demo"><login-box></login-box></div>
+    <ol class="check">
+      <li>Type <code>hunter2</code> in Password, press Show, type more: <b>the step shows ••••••••</b>.</li>
+      <li>+ Container on the login box, then click Sign in: <b><code>hunter2</code> is nowhere in the export</b> (the checker looks for it).</li>
+    </ol>
+  </section>
+
+  <section class="row">
+    <h2>5. Limits and the page itself</h2>
+    <div class="demo">
+      <closed-box></closed-box>
+      <ul id="plain-list"><li>Plain one</li><li>Plain two</li></ul>
+      <label>Payout <input id="amount" value="outside"></label>
+    </div>
+    <ol class="check">
+      <li>Pick in the grey box (a closed shadow root): <b>the whole box, as expected</b>.</li>
+      <li>Assertion → List on Plain one: <b>2 items</b>, as before, no <code>shadowHosts</code>.</li>
+      <li>Type in this Payout: it has the same id as the one in the calculator. <b>Its step has no <code>shadowHosts</code>; the calculator's has.</b></li>
+    </ol>
+  </section>
+
+  <section class="wide">
+    <h2>6. Review stage, then export</h2>
+    <ol class="check">
+      <li>Finish the recording. Page menu → add a step: pick a container (the Lamp card) and an element (its Buy). Add an assertion on an element and on a list. Edit one and pick again. <b>All of them pick inside the components.</b></li>
+      <li>The cube icon on the Comfort step: <b>Comfort is highlighted in the calculator first</b>; then pick a container.</li>
+      <li>Export → JSON → Copy, paste below. <b>No red rows.</b> Then load the same JSON in the extension and export again: <b>the same result</b>.</li>
+      <li>AI Prompt tab: <b>the prompt explains <code>shadowHosts</code></b> (only if you never saved your own prompt).</li>
+    </ol>
+    <p class="muted">The checker goes through <code>shadowHosts</code> on this page and looks for the element by its tag, attributes and text. Stop the recording before you paste.</p>
+    <textarea id="json" placeholder="Paste the exported JSON"></textarea>
+    <div><button id="run" type="button">Check the export</button></div>
+    <div class="scroll" id="result" role="status"></div>
+  </section>
+</div>
+
+<script>
+// Components -----------------------------------------------------------------
+const define = (name, html, { mode = 'open', setup } = {}) => customElements.define(name, class extends HTMLElement {
+  connectedCallback() {
+    if (this.root) return;
+    this.root = this.attachShadow({ mode });
+    this.root.innerHTML = typeof html === 'function' ? html(this) : html;
+    setup?.(this.root);
+  }
+});
+const base = `<style>
+  :host { display: block; color: #1b1f2a; } * { box-sizing: border-box; font-family: inherit; }
+  button { font: inherit; padding: 6px 14px; border: 1px solid #dfe3ec; border-radius: 8px; background: #fff; color: #1b1f2a; cursor: pointer; }
+  input { font: inherit; padding: 6px 8px; border: 1px solid #dfe3ec; border-radius: 8px; width: 100%; }
+  h2 { font-size: 18px; margin: 0 0 8px; } p { margin: 0 0 8px; }
+</style>`;
+define('fee-note', `${base}<style>p { background: #fff3e0; padding: 8px; border-radius: 8px; }</style><p class="fee">A fee applies to each deal</p>`);
+define('price-calculator', `${base}<style>section { background: #fff7e8; padding: 16px; border-radius: 12px; } .card { background: #fff; padding: 20px; border-radius: 12px; margin: 12px 0; }
+  .sum { font-size: 22px; } [data-active] { background: #ff9c00; }</style>
+  <div class="theme"><form><section data-variant="contractor"><h2>How much does your deal cost?</h2>
+  <div class="tabs"><button type="button" data-active>Flex</button> <button type="button">Comfort</button></div>
+  <div class="card"><label for="amount">Payout</label><input id="amount" value="2500">
+  <p>Your client pays</p><p class="sum">2,569</p><p>Service fee</p><p class="service">69.00 EUR</p></div>
+  <fee-note></fee-note></section></form></div>`, {
+  setup(root) {
+    root.querySelectorAll('.tabs button').forEach(b => b.addEventListener('click', () => {
+      root.querySelectorAll('.tabs button').forEach(o => o.toggleAttribute('data-active', o === b));
+    }));
+    root.querySelector('form').addEventListener('submit', e => e.preventDefault());
+  },
+});
+define('product-card', host => `${base}<style>.box { border: 1px solid #dfe3ec; background: #fff; border-radius: 12px; padding: 14px; min-width: 120px; } h3 { margin: 0; font-size: 16px; } .price { display: block; margin: 4px 0 8px; }</style>
+  <div class="box"><h3>${host.dataset.name}</h3><span class="price">${host.dataset.price}</span><button type="button">Buy</button></div>`);
+define('gear-icon', '<svg width="28" height="28" viewBox="0 0 28 28"><circle cx="14" cy="14" r="12" fill="#3b5bfd"></circle></svg>');
+define('slot-button', `${base}<style>:host { display: inline-block; }</style><button type="button"><slot></slot></button>`);
+define('buy-box', `${base}<div class="buy" style="background:#e6f4ea;padding:10px;border-radius:8px;cursor:pointer">Buy now</div>`);
+define('login-box', `${base}<style>.login { background: #fff; border: 1px solid #dfe3ec; padding: 16px; border-radius: 12px; display: grid; gap: 8px; }</style>
+  <div class="login"><label for="pw">Password</label><input id="pw" type="password"><div><button type="button" class="show">Show</button> <button type="button">Sign in</button></div></div>`, {
+  setup(root) {
+    const pw = root.querySelector('#pw');
+    pw.addEventListener('input', () => pw.setAttribute('value', pw.value)); // as React does
+    root.querySelector('.show').addEventListener('click', () => { pw.type = pw.type === 'text' ? 'password' : 'text'; });
+  },
+});
+define('closed-box', `${base}<div style="background:#e2e4ea;padding:16px;border-radius:12px"><button type="button">Inside a closed root</button></div>`, { mode: 'closed' });
+const cards = (id, items) => items.forEach(([name, price]) => {
+  const card = document.createElement('product-card');
+  Object.assign(card.dataset, { name, price });
+  document.getElementById(id).append(card);
+});
+cards('catalog', [['Chair', '$10'], ['Lamp', '$20'], ['Table', '$30']]);
+cards('recommended', [['Sofa', '$40'], ['Rug', '$50']]);
+
+// Export checker ---------------------------------------------------------------
+const roots = hosts => (hosts ?? []).reduce((from, host) =>
+  from.flatMap(root => [...root.querySelectorAll(host)]).flatMap(el => el.shadowRoot ?? []), [document]);
+const flatText = node => node instanceof HTMLSlotElement ? node.assignedNodes({ flatten: true }).map(flatText).join(' ')
+  : node.nodeType === Node.TEXT_NODE ? node.textContent
+  : node instanceof HTMLStyleElement ? '' : [...(node.shadowRoot ?? node).childNodes].map(flatText).join(' ');
+const squash = text => text.replace(/\s+/g, '');
+const VOLATILE = new Set(['value', 'class', 'style', 'data-active', 'type']);
+
+function matches(el, step, prefix) {
+  const attrs = step[`${prefix}Attributes`] ?? {};
+  if (Object.entries(attrs).some(([name, value]) => !VOLATILE.has(name) && el.getAttribute(name) !== value)) return false;
+  const text = step[`${prefix}InnerText`];
+  // A field's text in the export is its name or label, not what is in it
+  return !text || /^(input|select|textarea)$/.test(el.localName) || text === step[`${prefix}AriaLabel`] || squash(flatText(el)).includes(squash(text).slice(0, 20));
+}
+
+function checkStep(step) {
+  const inRoots = roots(step.shadowHosts);
+  if (!inRoots.length) return ['bad', 'the hosts are not on the page'];
+  if (step.collection) {
+    const items = inRoots.flatMap(root => [...root.querySelectorAll(step.collection.selector)]);
+    return items.length ? ['ok', `list: ${items.length} items`] : ['bad', 'the list selector finds nothing'];
+  }
+  const prefix = step.assertElementTag ? 'assertElement' : 'element';
+  const tag = step[`${prefix}Tag`];
+  if (!tag) return ['ok', 'no element'];
+  const found = inRoots.flatMap(root => [...root.querySelectorAll(tag)]).filter(el => matches(el, step, prefix));
+  if (found.length) return ['ok', `found ${found.length}`];
+  return ['bad', step.shadowHosts ? 'not in that shadow root' : 'not in the page (is shadowHosts missing?)'];
+}
+
+document.getElementById('run').addEventListener('click', () => {
+  const text = document.getElementById('json').value;
+  const result = document.getElementById('result');
+  const rows = [];
+  try {
+    const data = JSON.parse(text);
+    const flat = list => (list ?? []).flatMap(step => [step, ...flat(step.steps)]);
+    const steps = Array.isArray(data) ? data : flat(data.pages.flatMap(page => page.steps)).sort((a, b) => a.stepOrder - b.stepOrder);
+    rows.push(['', 'No >>> in the file', '', '', ...(text.includes('>>>') ? ['bad', 'found'] : ['ok', 'OK'])]);
+    rows.push(['', 'No password (hunter2) in the file', '', '', ...(text.includes('hunter2') ? ['bad', 'LEAKED'] : ['ok', 'OK'])]);
+    rows.push(['', 'Some step has shadowHosts', '', '', ...(steps.some(s => s.shadowHosts) ? ['ok', 'OK'] : ['bad', 'none'])]);
+    for (const step of steps) {
+      rows.push([step.stepOrder, step.actionName, (step.shadowHosts ?? []).join(' → '),
+        [step.containerLabel, (step.containerShadowHosts ?? []).join(' → ')].filter(Boolean).join(' in '), ...checkStep(step)]);
+    }
+  } catch (error) {
+    rows.push(['', 'Not a StepsToCase JSON', '', '', 'bad', error.message]);
+  }
+  const table = document.createElement('table');
+  const add = (cells, tag, cls) => {
+    const tr = table.insertRow();
+    cells.forEach((cell, i) => {
+      const el = document.createElement(tag);
+      el.textContent = cell ?? '';
+      if (i === cells.length - 1 && cls) el.className = cls;
+      tr.append(el);
+    });
+  };
+  add(['#', 'Step', 'shadowHosts', 'Container', 'On this page'], 'th');
+  rows.forEach(([n, name, hosts, container, cls, message]) => add([n, name, hosts, container, message], 'td', cls));
+  result.replaceChildren(table);
+});
+</script>
+</body>
+</html>

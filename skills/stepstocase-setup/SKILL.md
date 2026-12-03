@@ -8,7 +8,7 @@ license: AGPL-3.0
 
 You are building a **generator**, not a test. The output is the `generate-autotest` skill: give it any StepsToCase recording JSON and it writes a test that looks hand-written by this team. Success means: a recording becomes a compiling, convention-following test **on the first run** of the generator, with no follow-up prompts.
 
-The setup describes the **framework**, never one recording. A recording shows only a few pages of the app, so do not ask for one and do not configure anything from one. Everything that depends on a recording (which pages group together, which sites are the app, tabs, frames, steps that cannot be automated) becomes a rule the generator applies each time it runs.
+The setup describes the **framework**, never one recording. A recording shows only a few pages of the app, so do not ask for one and do not configure anything from one. Everything that depends on a recording (which pages group together, which sites are the app, tabs, frames, shadow roots, steps that cannot be automated) becomes a rule the generator applies each time it runs.
 
 Run from the root of the user's **test-automation** repository. If the working directory looks like the StepsToCase extension itself (`manifest.json` + `src/injected/selectorGenerator.ts`), stop and ask for the test repo path.
 

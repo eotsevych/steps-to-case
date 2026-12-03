@@ -28,6 +28,7 @@ interface PrePickedContainer {
   identityCandidates?: ContainerIdentityCandidate[];
   similarContainers?: number;
   containerSelector?: string; // CSS of the container on the page, to scope a list's items
+  shadowHost?: string; // hosts of the open shadow root the container is in
 }
 
 export function RecorderPanel() {
@@ -69,6 +70,7 @@ export function RecorderPanel() {
           identityCandidates: message.identityCandidates,
           similarContainers: message.similarContainers,
           containerSelector: message.containerSelector,
+          shadowHost: message.selectors?.shadowHost,
           tagName: el.tagName,
           suggestedName: message.selectors?.contextText
             || el.accessibleName || el.ariaLabel || el.innerText?.slice(0, 60) || el.title || el.tagName || '',
@@ -344,6 +346,7 @@ export function RecorderPanel() {
         identity,
         identityUnique,
         selector: prePickedElement.containerSelector,
+        shadowHost: prePickedElement.shadowHost,
       },
     });
     setPrePickedElement(null);
