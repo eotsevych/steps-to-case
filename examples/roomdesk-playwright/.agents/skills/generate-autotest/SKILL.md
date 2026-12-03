@@ -129,6 +129,7 @@ Build each locator from the element fields. There are no element selectors in th
 - `containerLabel` / `containerHtml` present: declare the container as its own field, `page.getByRole('<row|article|listitem|dialog>').filter({ hasText: containerLabel })` (or its test id), and chain the element from it. When the label is data (a room name), make a method that takes it: `roomCard(name: string): Locator`.
   Read `containerHtml` to find a stable attribute of the container and of the element inside it.
 - `frameUrl` present: `page.frameLocator('#<frameId>')`, else `iframe[name="<frameName>"]`, else `iframe[src*="<frameUrl path>"]`, then the locator from it. If `frameUrl` equals the page URL, or is missing for an element that is in an iframe, see "Frames" in the reference.
+- `shadowHosts` present: the element is inside a shadow root. Chain from the hosts in order, `page.locator('<host>').locator('<inner host>')`, then the locator by the same order as above; Playwright enters open shadow roots by itself, XPath does not. Keep the hosts' custom tags and stable attributes, not their positions. IDs are unique only inside their own shadow root, so never use one without its host. With a container, its `containerShadowHosts` come first. See "Shadow DOM" in the reference.
 - Every locator a method uses is a `readonly` field set in the constructor. Locators that need a parameter are small methods returning `Locator`.
 
 Example in this project's syntax:
@@ -274,7 +275,7 @@ Follow `tests/rooms/book-a-room-test.spec.ts`. A `CAPTURE` + `valueFrom` pair ad
 1. Run `npm run typecheck`. Fix every error you caused.
 2. Every top-level step is covered by a call, in `stepOrder`, and no step is lost.
 3. Existing classes and methods were reused; new page objects are registered in `src/fixtures/test.ts`.
-4. Locators are scoped by container and frame wherever the JSON has one.
+4. Locators are scoped by container, frame and shadow host wherever the JSON has one.
 5. Every assertion step has its check. List checks are one check over all items and start with the "has items" check unless `allowEmpty`. Custom rules are implemented as written, or `test.fixme` with the rule.
 6. No `••••••••`, no hard-coded secrets, no fixed sleeps.
 7. Reply with: the files changed; a table `stepOrder | actionName | page object | code call`; env vars to set; TODO steps left for a person; custom rules left as `test.fixme`.

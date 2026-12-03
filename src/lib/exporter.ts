@@ -22,6 +22,7 @@ import type {
   ExportSubgroupChildStep,
   ExportSubgroupStep,
 } from '../types';
+import { SHADOW_SEPARATOR, splitShadow } from './shadowHosts';
 import { containerText, getElementName, resolveCustomText } from './stepName';
 import { filterAndShortenTriggeredRequests } from './triggeredRequests';
 import { buildVault, flattenActions, pageActions, type VaultEntry } from './vault';
@@ -91,12 +92,26 @@ function identityFields(container: ContainerContext | undefined) {
   };
 }
 
+/** The hosts of the open shadow roots around an element, outermost first; nothing for one in the page itself. */
+function shadowFields(action: Action, collection?: CollectionAssertion) {
+  // A list selector can be edited, so it says itself where its items are
+  const hosts = collection
+    ? splitShadow(collection.selector).hosts
+    : action.selectors?.shadowHost?.split(SHADOW_SEPARATOR) ?? [];
+  return hosts.length ? { shadowHosts: hosts } : {};
+}
+
+function containerShadowFields(container: ContainerContext | undefined) {
+  return container?.shadowHost ? { containerShadowHosts: container.shadowHost.split(SHADOW_SEPARATOR) } : {};
+}
+
 function containerFields(container: ContainerContext | undefined) {
   if (!container) return {};
   return {
     containerTag: container.containerTag,
     containerLabel: container.containerLabel,
     ...(container.containerHtml ? { containerHtml: container.containerHtml } : {}),
+    ...containerShadowFields(container),
     ...identityFields(container),
   };
 }
@@ -174,6 +189,7 @@ function mapActionToStep(
     elementTitle: action.element.title ?? '',
     elementAttributes: action.element.attributes ?? {},
     selectorContextText: action.selectors?.contextText ?? '',
+    ...shadowFields(action),
     ...stepContext(action),
   };
 
@@ -221,7 +237,7 @@ function customRuleFields(assertion: Assertion | undefined): Pick<ExportAssertio
 function exportCollection(c: CollectionAssertion, custom: boolean): ExportCollection {
   const builtIn = !custom && c.quantifier && c.match;
   return {
-    selector: c.selector,
+    selector: splitShadow(c.selector).css,
     rule: builtIn ? c.quantifier! : 'custom',
     ...(builtIn ? { match: c.match } : {}),
     ...(builtIn && c.attribute ? { attribute: c.attribute } : {}),
@@ -258,6 +274,7 @@ function mapAssertToStep(
     assertSelectorContextText: action.selectors?.contextText ?? '',
     ...customRuleFields(er?.assertion),
     ...(collection ? { collection: exportCollection(collection, !!er?.assertion?.customRule) } : {}),
+    ...shadowFields(action, collection),
     ...stepContext(action),
   };
 
@@ -621,6 +638,8 @@ function mapActionToSingleStep(
     containerTag: action.containerContext?.containerTag ?? '',
     containerLabel: action.containerContext?.containerLabel ?? '',
     containerHtml: action.containerContext?.containerHtml ?? '',
+    ...shadowFields(action, action.expectedResults?.[0]?.assertion?.collection),
+    ...containerShadowFields(action.containerContext),
     ...identityFields(action.containerContext),
   };
 }

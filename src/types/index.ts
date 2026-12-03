@@ -206,6 +206,7 @@ export interface ContainerContext {
   identity?: ContainerIdentityField[]; // chosen by the tester: which instance this is; several fields = all must match
   identityUnique?: boolean; // whether identity singled the container out on the page while recording; undefined = not checked
   selector?: string; // CSS of the container on the recorded page, to scope a list's items while recording; not exported
+  shadowHost?: string; // the container is in an open shadow root: its hosts, as in Selectors.shadowHost
 }
 
 export interface Action {
@@ -390,11 +391,13 @@ export interface ExportActionStep {
   frameUrl?: string; // iframe the element lives in
   frameId?: string;
   frameName?: string;
+  shadowHosts?: string[]; // the element is in an open shadow root: CSS of its hosts, outermost first
   pageQuery?: string; // query string of the page the step ran on, secrets masked
   tab?: number; // 2+ = a tab opened during the recording; absent = the starting tab
   containerTag?: string;
   containerLabel?: string;
   containerHtml?: string;
+  containerShadowHosts?: string[]; // the container itself is in an open shadow root
   containerIdentity?: ContainerIdentityField[]; // the tester's choice of what tells this container from similar ones
   containerIdentityUnique?: boolean; // false: the choice matched other containers too while recording
   componentTag?: string; // Component tag matched by component recognition rules
@@ -410,7 +413,7 @@ export interface ExportCommentStep {
 
 /** A list assertion: which elements are the items, and the rule they are checked by. */
 export interface ExportCollection {
-  selector: string;          // CSS of every item (not one element); scoped by the container when there is one
+  selector: string;          // CSS of every item (not one element); scoped by the container and the step's shadowHosts, if any
   rule: 'some' | 'every' | 'custom'; // custom: the step's customRule says what to check
   match?: CollectionMatch;   // for some / every: what one item must do with actionValue
   attribute?: string;        // read this attribute of each item instead of its text
@@ -450,11 +453,13 @@ export interface ExportAssertionStep {
   frameUrl?: string; // iframe the element lives in
   frameId?: string;
   frameName?: string;
+  shadowHosts?: string[]; // the element is in an open shadow root: CSS of its hosts, outermost first
   pageQuery?: string; // query string of the page the step ran on, secrets masked
   tab?: number; // 2+ = a tab opened during the recording; absent = the starting tab
   containerTag?: string;
   containerLabel?: string;
   containerHtml?: string;
+  containerShadowHosts?: string[]; // the container itself is in an open shadow root
   containerIdentity?: ContainerIdentityField[]; // the tester's choice of what tells this container from similar ones
   containerIdentityUnique?: boolean; // false: the choice matched other containers too while recording
   componentTag?: string; // Component tag matched by component recognition rules
@@ -537,6 +542,8 @@ export interface ExportSingleStep {
   containerTag: string;
   containerLabel: string;
   containerHtml: string;
+  shadowHosts?: string[];
+  containerShadowHosts?: string[];
   containerIdentity?: ContainerIdentityField[];
   containerIdentityUnique?: boolean;
 }

@@ -51,6 +51,7 @@ Scanned 2026-11-13 (second scan: 3 page objects, 1 component, 1 test). Confidenc
 | Scoping by chaining from a root / landmark | `TopBar.ts:13-17` | confirmed |
 | Containers: `getByRole(...).filter({ hasText })`, then the element inside | | default |
 | iframes: `page.frameLocator(selector)` / `locator.contentFrame()` | | default |
+| Shadow roots: chain from the host, `page.locator('user-card').getByRole(...)`; no XPath | | default |
 | Custom combobox: fill or click it, then `page.getByRole('option', { name })` | | default |
 
 ## Waits

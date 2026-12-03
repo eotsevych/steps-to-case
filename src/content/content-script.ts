@@ -13,6 +13,7 @@ import {
   setDescriptionHierarchy,
 } from '../injected/metadataCollector';
 import {
+  composedParent,
   generateSelectors,
   queryScoped,
   rootOf,
@@ -20,6 +21,7 @@ import {
   setLocatorAttributes,
   setLocatorHierarchy,
   setSelectorDebugMode,
+  shadowScope,
 } from '../injected/selectorGenerator';
 import { stripContainerHtml } from '../injected/containerHtml';
 import { collectContainerIdentity } from '../injected/containerIdentity';
@@ -581,7 +583,7 @@ const LIST_ITEM_SNAP_HOPS = 3;
 function getListItemCandidate(el: Element | null): Element | null {
   const exact = getExactCandidate(el);
   let node = exact;
-  for (let hops = 0; node && hops <= LIST_ITEM_SNAP_HOPS; hops++, node = node.parentElement) {
+  for (let hops = 0; node && hops <= LIST_ITEM_SNAP_HOPS; hops++, node = composedParent(node)) {
     if (node.matches('a, button, input, select, textarea, label, [role="link"], [role="button"], [role="option"], [role="menuitem"], [role="tab"]')) {
       return node;
     }
@@ -602,9 +604,9 @@ function applyWalkElement(el: Element) {
 }
 
 function getWalkParent(el: Element): Element | null {
-  let parent = el.parentElement;
+  let parent = composedParent(el);
   while (parent && isPickerUiElement(parent)) {
-    parent = parent.parentElement;
+    parent = composedParent(parent);
   }
   if (!parent || parent === document.documentElement) {
     return null;
@@ -615,7 +617,7 @@ function getWalkParent(el: Element): Element | null {
 function handlePickerMove(event: MouseEvent) {
   if (!isPickingElement) return;
 
-  const raw = document.elementFromPoint(event.clientX, event.clientY) ?? (event.target as Element | null);
+  const raw = pickerTarget(event);
   pickerHoverRawEl = getExactCandidate(raw);
 
   // Container picking targets the exact hovered element — snapping to a
@@ -690,19 +692,15 @@ function walkToParent() {
 function getDescendTarget(): Element | null {
   if (!walkEl) return null;
 
-  if (pickerHoverRawEl && pickerHoverRawEl !== walkEl && walkEl.contains(pickerHoverRawEl)) {
-    let child: Element | null = pickerHoverRawEl;
-    while (child && child.parentElement !== walkEl) {
-      child = child.parentElement;
-    }
-    if (child && !isPickerUiElement(child)) return child;
+  let child = pickerHoverRawEl;
+  while (child && composedParent(child) !== walkEl) {
+    child = composedParent(child);
   }
+  if (child && !isPickerUiElement(child)) return child;
 
-  let fallback = walkEl.firstElementChild;
-  while (fallback && isPickerUiElement(fallback)) {
-    fallback = fallback.nextElementSibling;
-  }
-  return fallback;
+  // A shadow root usually starts with its <style> elements
+  return [...Array.from(walkEl.shadowRoot?.children ?? []), ...Array.from(walkEl.children)]
+    .find(el => !isPickerUiElement(el) && !el.matches('style, script, link, template, slot')) ?? null;
 }
 
 function walkToChild() {
@@ -831,6 +829,7 @@ const CONTAINER_ROLES = new Set(['tabpanel', 'dialog', 'region', 'main']);
 const WEAK_CLICKABLE_MAX_HOPS = 3;
 
 function getClickableTarget(el: Element): Element {
+  const root = rootOf(el);
   let target: Element | null = el;
   let hops = 0;
   while (target) {
@@ -839,12 +838,13 @@ function getClickableTarget(el: Element): Element {
     if (tag === 'a' || tag === 'button' || tag === 'input' || tag === 'select' || tag === 'textarea') return target;
     if (role === 'button' || role === 'link' || role === 'menuitem' || role === 'option'
       || role === 'tab') return target;
-    if (hops <= WEAK_CLICKABLE_MAX_HOPS
+    // Out of a shadow root only strong signals count: a host often has a tabindex and holds many controls
+    if (hops <= WEAK_CLICKABLE_MAX_HOPS && rootOf(target) === root
       && !(role && CONTAINER_ROLES.has(role))
       && (target.getAttribute('onclick') || target.getAttribute('tabindex'))) return target;
     // Also stop at li elements (dropdown items)
-    if (tag === 'li') return target;
-    target = target.parentElement;
+    if (tag === 'li' && rootOf(target) === root) return target;
+    target = composedParent(target);
     hops++;
   }
   return el;
@@ -990,6 +990,14 @@ function eventTarget(event: Event): Element | null {
   return first instanceof Element ? first : (event.target as Element | null);
 }
 
+/** The element the picker points at. Text in a <slot> reports the slot, which has no box: take the element that owns the text. */
+function pickerTarget(event: Event): Element | null {
+  const target = eventTarget(event);
+  if (!(target instanceof HTMLSlotElement)) return target;
+  const owner = target.assignedNodes({ flatten: true })[0]?.parentElement;
+  return owner && !(owner instanceof HTMLSlotElement) ? owner : composedParent(target);
+}
+
 /** Send the debounced fill now — before a key press, a switch to another field, or stop. */
 function flushPendingFill() {
   if (!fillDebounceTimer || !lastInputElement) return;
@@ -1050,7 +1058,8 @@ function handleClick(event: MouseEvent) {
 
     // Use walkEl as-is — the user may have navigated to a specific ancestor;
     // re-snapping to a clickable target would silently change their choice.
-    const pickedTarget = walkEl ?? (isCollectionPicking ? getListItemCandidate(target) : getWalkCandidate(target));
+    const pointed = pickerTarget(event);
+    const pickedTarget = walkEl ?? (isCollectionPicking ? getListItemCandidate(pointed) : getWalkCandidate(pointed));
     if (!pickedTarget) return;
 
     const elementInfo = collectElementInfo(pickedTarget);
@@ -1073,7 +1082,7 @@ function handleClick(event: MouseEvent) {
     if (containerPickTargetEl || isContainerPicking) {
       pickedMessage.containerHtml = stripContainerHtml(pickedTarget);
       Object.assign(pickedMessage, collectContainerIdentity(pickedTarget));
-      pickedMessage.containerSelector = uniqueCss(pickedTarget);
+      pickedMessage.containerSelector = shadowScope(pickedTarget) + uniqueCss(pickedTarget);
     }
     if (isCollectionPicking) pickedMessage.collection = matchCollection(pickedTarget, collectionWithin).pick;
     else if (!containerPickTargetEl && !isContainerPicking) pickedMessage.fieldValue = collectFieldValue(pickedTarget);

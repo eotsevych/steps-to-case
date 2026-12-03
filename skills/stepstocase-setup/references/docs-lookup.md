@@ -7,7 +7,7 @@ The generator must write API calls that exist in the **version this repo uses**:
 Only what the generator writes. For each core library (UI driver, test runner, assertion library, BDD or reporting library), in the version from the lock file, `pom.xml`, `build.gradle`, `requirements*.txt` or `*.csproj`:
 
 1. Locators: by test id (and how to configure the test-id attribute), by role and accessible name, by label, placeholder, text.
-2. Locators inside a container (chaining, filtering by text), and inside an iframe.
+2. Locators inside a container (chaining, filtering by text), inside an iframe, and inside an open shadow root.
 3. A link that opens a new tab or popup, and switching between tabs.
 4. Check, uncheck, select option, double-click, press key.
 5. The 8 assertions: visible, hidden, enabled, disabled, checked, unchecked, text equals, text contains.

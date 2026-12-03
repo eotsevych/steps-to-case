@@ -1,3 +1,4 @@
+import { SHADOW_SEPARATOR, splitShadow } from '../lib/shadowHosts';
 import type { HierarchyOption, LocatorAttr, SelectorOption, SelectorType, Selectors } from '../types';
 import { DEFAULT_LOCATOR_HIERARCHY } from '../lib/hierarchy';
 import { DEFAULT_LOCATOR_ATTRIBUTES } from '../lib/settings';
@@ -91,6 +92,58 @@ export function rootOf(el: Element): Document | ShadowRoot {
   return root instanceof ShadowRoot || root instanceof Document ? root : document;
 }
 
+/** The parent as the page is nested: out of a shadow root to its host. Never a <slot>, which has no box of its own. */
+export function composedParent(el: Element): Element | null {
+  let node: Element | null = el;
+  do {
+    const parent: Node | null = node.parentNode;
+    node = parent instanceof ShadowRoot ? parent.host : node.parentElement;
+  } while (node instanceof HTMLSlotElement);
+  return node;
+}
+
+/** `outer.contains(inner)`, also when `inner` is in a shadow root somewhere inside `outer`. */
+export function composedContains(outer: Element, inner: Element): boolean {
+  let node: Element | null = inner;
+  while (node) {
+    if (outer.contains(node)) return true;
+    const root = rootOf(node);
+    node = root instanceof ShadowRoot ? root.host : null;
+  }
+  return false;
+}
+
+const isHiddenByCss = (el: Element) => {
+  const style = getComputedStyle(el);
+  return style.display === 'none' || style.visibility !== 'visible';
+};
+
+/**
+ * innerText; when it is empty because the text is in a shadow root or comes in through a <slot>
+ * (<my-button>Save</my-button>), the text as the page shows it.
+ */
+export function visibleText(el: Element): string {
+  const own = (el as HTMLElement).innerText?.trim();
+  if (own) return own;
+  const isSlot = el instanceof HTMLSlotElement;
+  const reachesShadow = isSlot || el.shadowRoot
+    || Array.from(el.querySelectorAll('*')).some(inner => inner.shadowRoot || inner instanceof HTMLSlotElement);
+  if (!reachesShadow || isHiddenByCss(el)) return '';
+  const nodes = isSlot ? el.assignedNodes({ flatten: true }) : Array.from((el.shadowRoot ?? el).childNodes);
+  return nodes
+    .map(node => {
+      if (node instanceof Element) return isHiddenByCss(node) ? '' : visibleText(node);
+      return node.nodeType === Node.TEXT_NODE ? node.textContent ?? '' : '';
+    })
+    .join(' ').replace(/\s+/g, ' ').trim();
+}
+
+/** Every element under `root` in page order, through open shadow roots. */
+export function deepElements(root: Element | ShadowRoot): Element[] {
+  const inShadow = root instanceof Element && root.shadowRoot ? deepElements(root.shadowRoot) : [];
+  return [...inShadow, ...Array.from(root.children).flatMap(child => [child, ...deepElements(child)])];
+}
+
 // Set per generateSelectors() call: the tree of the element being described.
 let queryRoot: Document | ShadowRoot = document;
 
@@ -128,21 +181,20 @@ function isUnique(selector: string, el: Element): boolean {
   }) === el;
 }
 
-const SHADOW_SEPARATOR = ' >>> ';
+/** Added to a selector of an element right under its shadow root, which has no parent element a path could start from. */
+export const SHADOW_TOP = ':not(* *)';
 
 /**
  * querySelectorAll for selectors that may start with shadow hosts:
- * "user-card >>> button.save" looks for the button inside the open shadow root of user-card.
+ * "user-card >>> button.save" looks for the button inside the open shadow root of every user-card.
  */
 export function queryScoped(selector: string): Element[] {
-  const parts = selector.split(SHADOW_SEPARATOR);
-  let root: Document | ShadowRoot = document;
-  for (const host of parts.slice(0, -1)) {
-    const shadow: ShadowRoot | null | undefined = root.querySelector(host)?.shadowRoot;
-    if (!shadow) return [];
-    root = shadow;
+  const { hosts, css } = splitShadow(selector);
+  let roots: Array<Document | ShadowRoot> = [document];
+  for (const host of hosts) {
+    roots = roots.flatMap(root => Array.from(root.querySelectorAll(host)).flatMap(el => el.shadowRoot ?? []));
   }
-  return Array.from(root.querySelectorAll(parts[parts.length - 1]));
+  return roots.flatMap(root => Array.from(root.querySelectorAll(css)));
 }
 
 /** Only button-like inputs carry a label in their value; other inputs' value is user data. */
@@ -202,7 +254,7 @@ export function getAccessibleName(el: Element): string {
 
   const tag = el.tagName.toLowerCase();
   if (tag === 'button' || tag === 'a' || el.getAttribute('role') === 'button' || el.getAttribute('role') === 'link') {
-    const text = (el as HTMLElement).innerText?.trim();
+    const text = visibleText(el);
     if (text && text.length < 100) return text;
   }
 
@@ -781,6 +833,15 @@ function structuralFallback(el: Element): Candidate[] {
         level: 2,
       });
     }
+  } else if (el.parentNode instanceof ShadowRoot) {
+    const css = buildRecursiveCss(el, 1);
+    results.push({
+      type: 'css',
+      value: css,
+      cssSelector: css,
+      baseScore: SCORES.nth_child,
+      level: 2,
+    });
   }
 
   return results;
@@ -788,19 +849,19 @@ function structuralFallback(el: Element): Candidate[] {
 
 function buildRecursiveCss(el: Element, maxDepth: number): string {
   const tag = el.tagName.toLowerCase();
-  if (maxDepth <= 0 || !el.parentElement) return tag;
+  const parent = el.parentNode;
+  if (maxDepth <= 0 || !parent || parent instanceof Document) return tag;
 
   const id = el.id;
   if (id && !isDynamic(id)) return `#${CSS.escape(id)}`;
 
-  const parent = el.parentElement;
-  const parentSel = buildRecursiveCss(parent, maxDepth - 1);
+  const path = parent instanceof Element ? `${buildRecursiveCss(parent, maxDepth - 1)} > ${tag}` : `${tag}${SHADOW_TOP}`;
   const siblings = Array.from(parent.children).filter(c => c.tagName === el.tagName);
 
-  if (siblings.length === 1) return `${parentSel} > ${tag}`;
+  if (siblings.length === 1) return path;
 
   const index = Array.from(parent.children).indexOf(el) + 1;
-  return `${parentSel} > ${tag}:nth-child(${index})`;
+  return `${path}:nth-child(${index})`;
 }
 
 // ============================================================
@@ -936,10 +997,24 @@ function shadowHostChain(root: Document | ShadowRoot): string | undefined {
   const host = root.host;
   queryRoot = rootOf(host);
   uniqueMemo = new Map();
-  const css = [getMeaningfulAnchorSelector(host), host.tagName.toLowerCase()].find(sel => sel && isUnique(sel, host))
-    ?? buildRecursiveCss(host, 3);
+  // Stricter than isUnique: queryScoped takes hidden matches too, and a host can be display: contents
+  const only = (sel: string | null) => {
+    const matches = sel ? queryRoot.querySelectorAll(sel) : [];
+    return matches.length === 1 && matches[0] === host;
+  };
+  const tag = host.tagName.toLowerCase();
+  // The tag is the most stable part of a web component: keep it next to an id or an attribute
+  const anchor = getMeaningfulAnchorSelector(host)?.replace(/^(?=[#[])/, tag) ?? null;
+  const css = [anchor, tag, buildRecursiveCss(host, 3)].find(only)
+    ?? buildRecursiveCss(host, Infinity);
   const outer = shadowHostChain(queryRoot);
   return outer ? `${outer}${SHADOW_SEPARATOR}${css}` : css;
+}
+
+/** What goes before a selector of `el` so that queryScoped finds it from the page: "user-card >>> "; "" in the document. */
+export function shadowScope(el: Element): string {
+  const hosts = shadowHostChain(rootOf(el));
+  return hosts ? hosts + SHADOW_SEPARATOR : '';
 }
 
 // ============================================================

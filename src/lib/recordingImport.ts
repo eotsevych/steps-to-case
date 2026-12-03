@@ -21,6 +21,7 @@ import type {
   TriggeredRequest,
 } from '../types';
 import { normalizeRecordedPageUrl } from './pageUrl';
+import { joinShadow, SHADOW_SEPARATOR } from './shadowHosts';
 import { flattenActions, pageActions } from './vault';
 
 // Turns untrusted input (stored state from older versions, or a user's JSON
@@ -298,6 +299,7 @@ function normalizeContainerContext(value: unknown): ContainerContext | undefined
     containerTag,
     containerLabel,
     containerHtml: stringValue(value.containerHtml) || undefined,
+    ...(stringValue(value.shadowHost) ? { shadowHost: stringValue(value.shadowHost) } : {}),
     // Files from before container identity have none: the container is then known by its label and HTML only
     ...(identity.length ? { identity } : {}),
     ...(identity.length && typeof value.identityUnique === 'boolean' ? { identityUnique: value.identityUnique } : {}),
@@ -420,11 +422,17 @@ function elementFromExportStep(step: UnknownRecord, assertion = false): ElementI
   };
 }
 
+/** The shadowHosts / containerShadowHosts of an export step. */
+function exportedHosts(value: unknown): string[] {
+  return arrayValue(value).filter((host): host is string => typeof host === 'string' && !!host);
+}
+
 function containerFromExportStep(step: UnknownRecord): ContainerContext | undefined {
   return normalizeContainerContext({
     containerTag: step.containerTag,
     containerLabel: step.containerLabel,
     containerHtml: step.containerHtml,
+    shadowHost: exportedHosts(step.containerShadowHosts).join(SHADOW_SEPARATOR),
     identity: step.containerIdentity,
     identityUnique: step.containerIdentityUnique,
   });
@@ -476,6 +484,8 @@ function exportStepToAction(value: unknown, index: number, page: PageContext): A
   const isAssertion = actionKind === 'assertion' || stepType.startsWith('ASSERTION');
   const element = elementFromExportStep(value, isAssertion);
   const selectors = normalizeSelectors(undefined, element, stringValue(value.selectorContextText) || stringValue(value.assertSelectorContextText));
+  const shadowHosts = exportedHosts(value.shadowHosts);
+  if (shadowHosts.length) selectors.shadowHost = shadowHosts.join(SHADOW_SEPARATOR);
   // Manual steps and comments are free text — "Click on Save" written by a person is not a recorded click
   const type = stepType.startsWith('MANUAL') || actionKind === 'comment' ? 'step' : exportedActionType(value.actionType) ?? inferActionType(actionName, stepType);
   const action: Action = {
@@ -491,6 +501,7 @@ function exportStepToAction(value: unknown, index: number, page: PageContext): A
   if (isAssertion) {
     action.type = 'assert';
     const collection = stepType === 'ASSERTION_WITH_COLLECTION' ? normalizeCollection(value.collection) : undefined;
+    if (collection) collection.selector = joinShadow(shadowHosts, collection.selector);
     const page = stepType === 'ASSERTION_ON_PAGE' ? normalizePageCheck(value.pageCheck) : undefined;
     const customRule = stringValue(value.customRule) || undefined;
     const ruleValues = arrayValue(value.ruleValues)

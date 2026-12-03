@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "StepsToCase: QA Test Recorder & Test Case Generator",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "Record a manual test in Chrome. Get a readable test case and JSON your AI agent turns into Playwright, Cypress or Selenium tests.",
   "permissions": [
     "scripting",

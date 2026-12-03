@@ -772,6 +772,7 @@
             <li><strong>Start Recording:</strong> records a full flow across pages (see section 2).</li>
             <li><strong>Record Single Page:</strong> collects steps for one page only, to build a page object (see section 2).</li>
             <li><strong>Upload JSON File:</strong> opens a recording you exported earlier, so you can keep editing it.</li>
+            <li><strong>What's new:</strong> what changed, and what to run or update on your side. Click the chevron to open or close it.</li>
           </ul>
         </div>
 
@@ -801,6 +802,7 @@
             <li><strong>Start Recording:</strong> записує повний сценарій через кілька сторінок (див. розділ 2).</li>
             <li><strong>Record Single Page:</strong> збирає кроки лише однієї сторінки для побудови Page Object (див. розділ 2).</li>
             <li><strong>Upload JSON File:</strong> відкриває раніше експортований запис, щоб продовжити його редагування.</li>
+            <li><strong>What's new:</strong> що змінилося і що запустити чи оновити у вас. Натисніть шеврон, щоб розгорнути або згорнути.</li>
           </ul>
         </div>
       </section>
@@ -923,6 +925,7 @@
             <li><strong>Automatic pages:</strong> steps are grouped into pages by URL path. Hash routes (<code>#/users</code>) count as separate pages. Query strings and plain anchors are ignored.</li>
             <li><strong>Popups and new tabs:</strong> tabs opened from the recorded tab (login popups, <code>target=_blank</code> links) are recorded too. Other tabs are ignored.</li>
             <li><strong>Iframes:</strong> actions inside iframes are captured. The export marks them with <code>frameUrl</code>.</li>
+            <li><strong>Shadow DOM:</strong> actions and picked elements inside web components (open shadow roots) are captured, nested ones too. The export lists the components to go through in <code>shadowHosts</code>. A closed shadow root is recorded as one element, the component itself.</li>
             <li><strong>Network requests:</strong> for each step, the backend API calls it triggered are saved (scripts, images and fonts are filtered out). They help the AI add proper waits.</li>
           </ul>
 
@@ -1017,6 +1020,7 @@
             <li><strong>Автоматичні сторінки:</strong> кроки групуються у сторінки за шляхом URL. Hash-маршрути (<code>#/users</code>) вважаються окремими сторінками. Параметри запиту та звичайні якорі ігноруються.</li>
             <li><strong>Спливаючі вікна та нові вкладки:</strong> вкладки, відкриті із записуваної (вікно логіну, посилання <code>target=_blank</code>), теж записуються. Інші вкладки ігноруються.</li>
             <li><strong>Iframe:</strong> дії всередині фреймів записуються. В експорті вони позначені полем <code>frameUrl</code>.</li>
+            <li><strong>Shadow DOM:</strong> дії та вибрані елементи всередині вебкомпонентів (відкритих shadow root), також вкладених, записуються. Експорт перелічує компоненти, через які треба пройти, у <code>shadowHosts</code>. Закритий shadow root записується як один елемент — сам компонент.</li>
             <li><strong>Мережеві запити:</strong> для кожного кроку зберігаються викликані ним API-запити (скрипти, картинки та шрифти відфільтровано). Це допомагає AI додати правильні очікування.</li>
           </ul>
 
@@ -1117,6 +1121,7 @@
           <h3>Keyboard and Scroll DOM Navigation</h3>
           <p>Selecting an exact structural container (like a table row <code>&lt;tr&gt;</code>) with a mouse can be difficult.</p>
           <p>The tool provides <strong>DOM Level Traversal</strong>: Hover your mouse over the element and scroll the mouse wheel or press the <strong>Up / Down arrow keys</strong>. This moves the highlight up or down through the element tree level by level.</p>
+          <p><strong>Web components:</strong> the picker highlights the element inside the component. Press <strong>Up</strong> to pick the whole component (for example, a <code>product-card</code> as a container or as a list item), and <strong>Down</strong> to go back inside.</p>
 
           <h3 class="sub-title">Verifications & Assertions Demo</h3>
           <div class="media-card">
@@ -1176,6 +1181,7 @@
           <h3>Навігація деревом DOM стрілками та скролом</h3>
           <p>Вибрати рядок таблиці <code>&lt;tr&gt;</code> курсором буває важко, бо кнопки всередині закривають його.</p>
           <p>Додаток підтримує <strong>покроковий вибір рівня</strong>: наведіть мишку на кнопку та покрутіть колесо або натискайте стрілки <strong>Вгору / Вниз</strong> на клавіатурі. Виділення перейде на рядок таблиці, не перескакуючи на всю таблицю.</p>
+          <p><strong>Вебкомпоненти:</strong> виділяється елемент усередині компонента. Натисніть стрілку <strong>Вгору</strong>, щоб вибрати весь компонент (наприклад, <code>product-card</code> як контейнер або елемент списку), і <strong>Вниз</strong>, щоб повернутися всередину.</p>
 
           <h3 class="sub-title">Відеодемонстрація: Створення перевірок</h3>
           <div class="media-card">
@@ -1330,7 +1336,7 @@
             <li>
               <strong>JSON:</strong>
               JSON means JavaScript Object Notation. This is a text format for structured data.
-              The JSON file holds pages, steps, element attributes, accessible names, containers, iframes and triggered requests. Pass it to an AI coding agent to generate test code for Playwright, Cypress, or Selenium without guessing selectors. See <a href="#sec-code">section 6</a> for how to do it in your own framework.
+              The JSON file holds pages, steps, element attributes, accessible names, containers, iframes, shadow roots and triggered requests. Pass it to an AI coding agent to generate test code for Playwright, Cypress, or Selenium without guessing selectors. See <a href="#sec-code">section 6</a> for how to do it in your own framework.
             </li>
           </ol>
 
@@ -1396,7 +1402,7 @@
             <li>
               <strong>JSON:</strong>
               JSON (JavaScript Object Notation) — це текстовий формат структурованих даних.
-              Файл зберігає сторінки, кроки, атрибути елементів, доступні назви, контейнери, фрейми та викликані запити. Передайте його агенту, щоб він написав автотести для Playwright, Cypress чи Selenium без вгадування селекторів. Як зробити це у вашому фреймворку — див. <a href="#sec-code">розділ 6</a>.
+              Файл зберігає сторінки, кроки, атрибути елементів, доступні назви, контейнери, фрейми, shadow root та викликані запити. Передайте його агенту, щоб він написав автотести для Playwright, Cypress чи Selenium без вгадування селекторів. Як зробити це у вашому фреймворку — див. <a href="#sec-code">розділ 6</a>.
             </li>
           </ol>
 
@@ -1477,7 +1483,7 @@
             <li><strong>One step, one method.</strong> Each recorded, manual or assertion step becomes one page object method. A composite step (<a href="#sec-4">section 4</a>) becomes one method too. You control method size by composing steps.</li>
             <li><strong>Your step names become method names.</strong> <code>Fill "Email" with …</code> becomes <code>fillEmail</code>. Rename a step in the extension to get the method name you want.</li>
             <li><strong>Reuse first.</strong> Existing page objects and methods are reused. Steps run in <code>stepOrder</code> across all pages.</li>
-            <li><strong>No guessed locators.</strong> Locators come from the recorded element attributes, scoped by container and iframe.</li>
+            <li><strong>No guessed locators.</strong> Locators come from the recorded element attributes, scoped by container, iframe and shadow root.</li>
             <li><strong>Nothing invented.</strong> Only recorded steps and checks are generated. Preconditions become <code>// Precondition:</code> comments, and manual steps become empty methods with a TODO. Delete steps you do not want before you export.</li>
           </ul>
 
@@ -1500,8 +1506,9 @@
    fix, and go back to step 2. At most 5 attempts.
 
 Allowed fixes: locators (rebuild from elementAttributes, accessible name, label and
-containerHtml), waits (prefer triggeredRequests responses), frame handling, missing
-implicit steps (hover, scroll, dismiss overlay), dynamic test data.
+containerHtml), waits (prefer triggeredRequests responses), frame and
+shadow root handling, missing implicit steps (hover, scroll, dismiss
+overlay), dynamic test data.
 
 Never: change an expected value, remove, skip or weaken an assertion, delete a recorded
 step, add force:true, raise global timeouts, or wrap steps in try/catch.
@@ -1559,7 +1566,7 @@ Those are signs of a real change or bug, not a capture problem.</code></pre>
             <li><strong>Один крок — один метод.</strong> Кожен записаний, ручний крок або перевірка стає одним методом Page Object. Складений крок (<a href="#sec-4">розділ 4</a>) теж стає одним методом. Розміром методів ви керуєте, складаючи кроки.</li>
             <li><strong>Назви ваших кроків стають назвами методів.</strong> <code>Fill "Email" with …</code> стає <code>fillEmail</code>. Перейменуйте крок у розширенні, щоб отримати потрібну назву методу.</li>
             <li><strong>Спочатку перевикористання.</strong> Існуючі Page Object і методи використовуються повторно. Кроки виконуються за <code>stepOrder</code> через усі сторінки.</li>
-            <li><strong>Жодних вгаданих локаторів.</strong> Локатори будуються з записаних атрибутів елемента, з урахуванням контейнера та iframe.</li>
+            <li><strong>Жодних вгаданих локаторів.</strong> Локатори будуються з записаних атрибутів елемента, з урахуванням контейнера, iframe та shadow root.</li>
             <li><strong>Нічого вигаданого.</strong> Генеруються лише записані кроки й перевірки. Передумови стають коментарями <code>// Precondition:</code>, ручні кроки — порожніми методами з TODO. Видаліть непотрібні кроки до експорту.</li>
           </ul>
 
@@ -1582,8 +1589,9 @@ Those are signs of a real change or bug, not a capture problem.</code></pre>
    fix, and go back to step 2. At most 5 attempts.
 
 Allowed fixes: locators (rebuild from elementAttributes, accessible name, label and
-containerHtml), waits (prefer triggeredRequests responses), frame handling, missing
-implicit steps (hover, scroll, dismiss overlay), dynamic test data.
+containerHtml), waits (prefer triggeredRequests responses), frame and
+shadow root handling, missing implicit steps (hover, scroll, dismiss
+overlay), dynamic test data.
 
 Never: change an expected value, remove, skip or weaken an assertion, delete a recorded
 step, add force:true, raise global timeouts, or wrap steps in try/catch.

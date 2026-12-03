@@ -5,7 +5,7 @@
  */
 
 import type { ContainerIdentityCandidate } from '../types';
-import { isUtilityClass, rootOf } from './selectorGenerator';
+import { deepElements, isUtilityClass, rootOf } from './selectorGenerator';
 
 const TEST_ATTRS = ['data-testid', 'data-test-id', 'data-test', 'data-cy', 'data-qa'];
 const IDENTITY_ATTRS = new Set(['id', 'name', 'title', 'aria-label']);
@@ -36,13 +36,22 @@ function hint(el: Element): string {
   return cls ? `${tag}.${CSS.escape(cls)}` : tag;
 }
 
-/** Containers of the same kind: same tag and class anywhere in the tree, or same-tag siblings when there is no class. */
+/**
+ * Containers of the same kind: same tag and class anywhere in the tree, or same-tag siblings when there is no class
+ * (a custom element's tag is enough anywhere). In a shadow root, also those in the shadow roots of similar hosts.
+ */
 function similarContainers(container: Element): Element[] {
   const cls = semanticClass(container);
-  const pool = cls
-    ? Array.from(rootOf(container).querySelectorAll(`${container.tagName.toLowerCase()}.${CSS.escape(cls)}`))
-    : Array.from(container.parentElement?.children ?? []).filter(el => el.tagName === container.tagName);
-  return pool
+  const tag = container.tagName.toLowerCase();
+  const kind = cls ? `${tag}.${CSS.escape(cls)}` : tag;
+  const root = rootOf(container);
+  const pool = cls || tag.includes('-')
+    ? Array.from(root.querySelectorAll(kind))
+    : Array.from(container.parentNode?.children ?? []).filter(el => el.tagName === container.tagName);
+  const inOtherHosts = root instanceof ShadowRoot
+    ? similarContainers(root.host).flatMap(host => Array.from(host.shadowRoot?.querySelectorAll(kind) ?? []))
+    : [];
+  return [...pool, ...inOtherHosts]
     .filter(el => el !== container && !el.contains(container) && !container.contains(el))
     .slice(0, MAX_SIMILAR);
 }
@@ -52,6 +61,11 @@ export function collectContainerIdentity(container: Element): {
   similarContainers: number;
 } {
   const similar = similarContainers(container);
+  const contents = new Map<Element, Element[]>(); // what each look-alike holds, shadow roots included
+  const inside = (other: Element) => {
+    if (!contents.has(other)) contents.set(other, deepElements(other));
+    return contents.get(other)!;
+  };
   const candidates: ContainerIdentityCandidate[] = [];
   const add = (source: string, value: string, hasSame: (other: Element) => boolean) => {
     if (!value || value.length > MAX_VALUE_LENGTH || candidates.some(c => c.source === source && c.value === value)) return;
@@ -61,12 +75,12 @@ export function collectContainerIdentity(container: Element): {
   // Texts first: the name on a card is what a tester reads
   const text = ownText(container);
   add('text', text, other => ownText(other) === text);
-  for (const el of Array.from(container.querySelectorAll('*'))) {
+  for (const el of deepElements(container)) {
     if (candidates.length >= MAX_TEXT_CANDIDATES) break;
     if (NO_TEXT_TAGS.has(el.tagName)) continue;
     const elText = ownText(el);
     const source = hint(el);
-    add(source, elText, other => Array.from(other.querySelectorAll(source)).some(o => ownText(o) === elText));
+    add(source, elText, other => inside(other).some(o => o.matches(source) && ownText(o) === elText));
   }
 
   for (const attr of Array.from(container.attributes)) {
